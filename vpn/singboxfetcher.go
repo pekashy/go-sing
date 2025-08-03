@@ -182,7 +182,7 @@ func (c *Controller) extractSingBoxFromZip(src, dest string) error {
 	defer reader.Close()
 
 	for _, file := range reader.File {
-		if file.Name != config.SingBoxExeName {
+		if file.Name != c.deliveryConfig.InArchiveExecPath {
 			continue
 		}
 		return func() error {

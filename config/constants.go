@@ -1,7 +1,7 @@
 package config
 
 const (
-	DeliveryConfigURL = "https://raw.githubusercontent.com/pekashy/go-sing/584b4fe49b4128fc4c2e0af87125c589024e6fa8/delivery/delivery_config.json?token=GHSAT0AAAAAADIOX3TJZUBYYR6G2FRPUX5E2EPGSCA"
+	DeliveryConfigURL = "https://raw.githubusercontent.com/pekashy/go-sing/7d9b3d892f10ac53ab3b9e80f953acd10a2f410b/delivery/delivery_config.json"
 
 	GoSingDataDir     = "go-sing-data"
 	SingBoxExeName    = "sing-box.exe"

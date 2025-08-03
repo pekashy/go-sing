@@ -20,6 +20,7 @@ type DeliveryConfig struct {
 	SingBoxLicenseFile     string `json:"sing_box_license_file"`
 	SingBoxZipURL          string `json:"sing_box_zip_url"`
 	SingBoxVersion         string `json:"sing_box_version"`
+	InArchiveExecPath      string `json:"in_archive_exec_path"`
 }
 
 type Fetcher struct {
