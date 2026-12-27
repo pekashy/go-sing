@@ -1,48 +1,25 @@
 package vpn
 
 import (
-	"archive/zip"
 	"context"
 	"errors"
 	"fmt"
 	"go-sing/config"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"time"
 )
 
-const (
-	licenseName = "sing-box-license"
-	archiveName = "sing-box.zip"
-	// newSingBoxName must end in .exe, or Windows will not run the file to try it out.
-	newSingBoxName = "sing-box.new.exe"
-
-	recheckInterval = time.Hour
-	maxSingBoxSize  = 1 << 30
-	installAttempts = 20
-	installPause    = 100 * time.Millisecond
-)
+const recheckInterval = time.Hour
 
 var (
 	retryDelays = []time.Duration{5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute}
 	// missingRetryLimit keeps the retries frequent while go-sing has no sing-box and is of no use.
 	missingRetryLimit = time.Minute
-	stallTimeout      = 60 * time.Second
 	tryOutTimeout     = 30 * time.Second
 	tryOutPause       = time.Second
 	presenceInterval  = 5 * time.Second
-	maxDownloadSize   = int64(1 << 30)
 )
-
-// build is a sing-box.exe that was downloaded and tried out, and is not in its place yet.
-type build struct {
-	path    string
-	version string
-	// announced says that the log tells already why the build is not installed.
-	announced bool
-}
 
 // rejection remembers a delivery config whose archive was of no use, so that
 // the retries do not fetch the same archive again.
@@ -57,16 +34,6 @@ type rejection struct {
 type errDelivery struct{ cause error }
 
 func (e errDelivery) Error() string { return e.cause.Error() }
-
-// errUnusable marks an archive that arrived whole and does not hold a sing-box that runs.
-type errUnusable struct{ cause error }
-
-func (e errUnusable) Error() string { return e.cause.Error() }
-
-var (
-	errNotInArchive = errors.New("not found in the archive")
-	errBuildGone    = errors.New("the downloaded file is gone")
-)
 
 // KeepSingBoxInstalled returns after Shutdown.
 func (c *Controller) KeepSingBoxInstalled() {
@@ -285,220 +252,4 @@ func (c *Controller) installNeeded(delivery *config.DeliveryConfig) bool {
 		return true
 	}
 	return false
-}
-
-func (c *Controller) download(delivery *config.DeliveryConfig) (*build, error) {
-	if err := os.MkdirAll(c.dataDir, 0755); err != nil {
-		return nil, fmt.Errorf("creating data directory: %w", err)
-	}
-
-	c.sayOnce("Starting sing-box download...")
-
-	c.sayOnce("Downloading license file...")
-	if err := c.downloadFile(delivery.SingBoxLicenseFile, filepath.Join(c.dataDir, licenseName)); err != nil {
-		return nil, fmt.Errorf("downloading license: %w", err)
-	}
-
-	c.sayOnce("Downloading sing-box.zip...")
-	archive := filepath.Join(c.dataDir, archiveName)
-	defer os.Remove(archive)
-	if err := c.downloadFile(delivery.SingBoxZipURL, archive); err != nil {
-		return nil, fmt.Errorf("downloading zip: %w", err)
-	}
-
-	c.sayOnce("Extracting sing-box.zip...")
-	downloaded := &build{path: filepath.Join(c.dataDir, newSingBoxName), version: delivery.SingBoxVersion}
-	if err := extractFile(archive, delivery.InArchiveExecPath, downloaded.path); err != nil {
-		os.Remove(downloaded.path)
-		err = fmt.Errorf("extracting zip: %w", err)
-		if errors.Is(err, errNotInArchive) {
-			return nil, errUnusable{err}
-		}
-		return nil, err
-	}
-	if err := c.tryOut(downloaded.path); err != nil {
-		os.Remove(downloaded.path)
-		return nil, errUnusable{fmt.Errorf("trying out the downloaded %s: %w", config.SingBoxExeName, err)}
-	}
-	return downloaded, nil
-}
-
-type progressReader struct {
-	source  io.Reader
-	stalled *time.Timer
-}
-
-func (p *progressReader) Read(buffer []byte) (int, error) {
-	n, err := p.source.Read(buffer)
-	if n > 0 {
-		p.stalled.Reset(stallTimeout)
-	}
-	return n, err
-}
-
-// downloadFile gives the file its name only when all of it has arrived.
-func (c *Controller) downloadFile(url, path string) error {
-	if url == "" {
-		return errors.New("the delivery config names no address for it")
-	}
-	ctx, cancel := context.WithCancel(c.ctx)
-	defer cancel()
-	stalled := time.AfterFunc(stallTimeout, cancel)
-	defer stalled.Stop()
-
-	err := c.downloadTo(ctx, url, path+".tmp", stalled)
-	if err == nil {
-		err = os.Rename(path+".tmp", path)
-	}
-	if err != nil {
-		os.Remove(path + ".tmp")
-		if ctx.Err() != nil && c.ctx.Err() == nil {
-			return fmt.Errorf("the server sent nothing for %v", stallTimeout)
-		}
-	}
-	return err
-}
-
-func (c *Controller) downloadTo(ctx context.Context, url, path string, stalled *time.Timer) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := http.DefaultClient.Do(request)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
-	}
-
-	file, err := os.Create(path)
-	if err != nil {
-		return err
-	}
-	written, err := io.Copy(file, io.LimitReader(&progressReader{source: resp.Body, stalled: stalled}, maxDownloadSize+1))
-	if err == nil && written > maxDownloadSize {
-		err = fmt.Errorf("the server sent more than %d MB", maxDownloadSize>>20)
-	}
-	if err == nil {
-		err = file.Sync()
-	}
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	return err
-}
-
-func extractFile(archive, name, target string) error {
-	reader, err := zip.OpenReader(archive)
-	if err != nil {
-		return err
-	}
-	defer reader.Close()
-
-	for _, file := range reader.File {
-		if file.Name != name {
-			continue
-		}
-		source, err := file.Open()
-		if err != nil {
-			return err
-		}
-		defer source.Close()
-
-		out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0755)
-		if err != nil {
-			return err
-		}
-		_, err = io.Copy(out, io.LimitReader(source, maxSingBoxSize))
-		if err == nil {
-			err = out.Sync()
-		}
-		if closeErr := out.Close(); err == nil {
-			err = closeErr
-		}
-		return err
-	}
-	return fmt.Errorf("%s %w", name, errNotInArchive)
-}
-
-func (c *Controller) pendingBuild() *build {
-	c.mutex.Lock()
-	defer c.mutex.Unlock()
-	return c.pending
-}
-
-// installPending leaves the build waiting while the VPN runs: Windows does not let a running program's file be replaced.
-func (c *Controller) installPending() error {
-	return c.install(c.ctx)
-}
-
-// installWaitingBuild is for Shutdown: the next go-sing would fetch a build that is left waiting all over again.
-func (c *Controller) installWaitingBuild() {
-	c.install(context.Background())
-}
-
-func (c *Controller) install(ctx context.Context) error {
-	var err error
-	for attempt := 0; attempt < installAttempts; attempt++ {
-		if attempt > 0 {
-			// Windows keeps the file of a program that has just ended for a moment longer.
-			select {
-			case <-time.After(installPause):
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
-		var installed *build
-		if installed, err = c.replaceSingBox(); errors.Is(err, errBuildGone) {
-			break
-		} else if err != nil {
-			continue
-		}
-		if installed != nil {
-			if err := c.fetcher.UpdateSingBoxVersion(installed.version); err != nil {
-				c.logger.Log(fmt.Sprintf("Warning: Could not update version in config: %v", err))
-			}
-			c.logger.Log("sing-box download and extraction completed")
-			c.onChange()
-		}
-		return nil
-	}
-	return fmt.Errorf("installing %s: %w", config.SingBoxExeName, err)
-}
-
-// replaceSingBox returns nil when there is no build to install or the VPN is in the way.
-func (c *Controller) replaceSingBox() (*build, error) {
-	c.mutex.Lock()
-	downloaded := c.pending
-	if downloaded == nil {
-		c.mutex.Unlock()
-		return nil, nil
-	}
-	if c.state != Stopped {
-		announce := !downloaded.announced
-		downloaded.announced = true
-		c.mutex.Unlock()
-		if announce {
-			c.logger.Log("The new sing-box will be installed when the VPN is stopped")
-		}
-		return nil, nil
-	}
-	// The mutex is held so that no session can start between the check and the rename.
-	err := os.Rename(downloaded.path, c.singBoxPath())
-	if err == nil {
-		c.pending = nil
-		c.singBox = Installed
-	} else if _, gone := os.Stat(downloaded.path); os.IsNotExist(gone) {
-		// With the build forgotten, the installer fetches it again.
-		c.pending = nil
-		err = errBuildGone
-	}
-	c.mutex.Unlock()
-	if err != nil {
-		return nil, err
-	}
-	return downloaded, nil
 }
