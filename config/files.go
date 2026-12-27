@@ -22,7 +22,7 @@ func (f *Fetcher) DataDir() (string, error) {
 	return dir, nil
 }
 
-func (f *Fetcher) GetConfigPath() (string, error) {
+func (f *Fetcher) ConfigPath() (string, error) {
 	dir, err := f.DataDir()
 	if err != nil {
 		return "", err

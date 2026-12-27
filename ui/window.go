@@ -30,7 +30,7 @@ func (a *App) setupUI() {
 
 	a.vpnController.OnChange(func() { a.onUI(a.updateButtonStates) })
 	a.vpnController.OnDeliveryConfig(a.adoptDefaultSubscription)
-	a.configWatcher = config.NewConfigWatcher(a.configFetcher, a, func() { a.configSaved(true) })
+	a.configWatcher = config.NewWatcher(a.configFetcher, a, func() { a.configSaved(true) })
 	a.configWatcher.Start()
 
 	a.window.Show()

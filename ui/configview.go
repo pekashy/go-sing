@@ -10,7 +10,7 @@ import (
 func (a *App) showSingBoxConfig() {
 	defer a.updateButtonStates()
 
-	configPath, err := a.configFetcher.GetConfigPath()
+	configPath, err := a.configFetcher.ConfigPath()
 	if err != nil {
 		return
 	}
@@ -21,7 +21,7 @@ func (a *App) showSingBoxConfig() {
 	a.configBuffer = string(configData)
 
 	shown := a.configBuffer
-	var formatted interface{}
+	var formatted any
 	if err := json.Unmarshal(configData, &formatted); err == nil {
 		prettyJSON, _ := json.MarshalIndent(formatted, "", "  ")
 		shown = string(prettyJSON)
@@ -32,7 +32,7 @@ func (a *App) showSingBoxConfig() {
 // watchConfigFile notices a config.json that something other than go-sing has
 // put in place, changed or removed.
 func (a *App) watchConfigFile() {
-	configPath, err := a.configFetcher.GetConfigPath()
+	configPath, err := a.configFetcher.ConfigPath()
 	if err != nil {
 		return
 	}
@@ -53,7 +53,7 @@ func (a *App) watchConfigFile() {
 }
 
 func (a *App) configExists() bool {
-	configPath, err := a.configFetcher.GetConfigPath()
+	configPath, err := a.configFetcher.ConfigPath()
 	if err != nil {
 		return false
 	}

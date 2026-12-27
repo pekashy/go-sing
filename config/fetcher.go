@@ -86,7 +86,7 @@ func (f *Fetcher) FetchConfig(url string) (bool, error) {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	configPath, err := f.GetConfigPath()
+	configPath, err := f.ConfigPath()
 	if err != nil {
 		return false, err
 	}

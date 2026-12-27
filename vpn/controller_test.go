@@ -441,7 +441,7 @@ func TestPathsAreNextToTheExecutable(t *testing.T) {
 	if want := filepath.Join(dataDir, config.SingBoxConfigFile); controller.configPath() != want {
 		t.Errorf("the config is expected at %q, want %q", controller.configPath(), want)
 	}
-	if path, err := fetcher.GetConfigPath(); err != nil || path != controller.configPath() {
+	if path, err := fetcher.ConfigPath(); err != nil || path != controller.configPath() {
 		t.Errorf("the config is saved at %q (%v) and looked for at %q", path, err, controller.configPath())
 	}
 }

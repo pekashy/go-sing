@@ -23,7 +23,7 @@ type Watcher struct {
 	lastError string
 }
 
-func NewConfigWatcher(fetcher *Fetcher, logger Logger, onChange func()) *Watcher {
+func NewWatcher(fetcher *Fetcher, logger Logger, onChange func()) *Watcher {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Watcher{
 		fetcher:  fetcher,
