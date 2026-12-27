@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -176,6 +177,91 @@ func TestKilledGoSingLeavesNoVPNBehind(t *testing.T) {
 		app.kill()
 		s.waitNoSingBox("a VPN that nothing shows and nothing can stop should not stay up after go-sing dies")
 	})
+}
+
+// TestTaskkillWithoutForce is about a close request that "taskkill" sends without
+// /F: it reaches the main window only, so it must do what the close button does.
+func TestTaskkillWithoutForce(t *testing.T) {
+	s := newScenario(t, false)
+	app := s.installed(fakeConfig("taskkill", nil))
+	app.waitWindow(true, 20*time.Second)
+	app.mustPress("start")
+	record := s.waitLaunches(1)[0]
+	app.waitRunning()
+
+	if output, err := admin.Run("taskkill.exe", "/PID", strconv.Itoa(int(app.PID))); err != nil {
+		t.Fatalf("taskkill: %v: %s", err, output)
+	}
+	app.waitWindow(false, 10*time.Second)
+	s.throughout("go-sing and the VPN should carry on behind the hidden window", 4*time.Second, func() (bool, string) {
+		if !app.running() {
+			return false, "go-sing exited"
+		}
+		return len(s.singBoxes()) == 1, fmt.Sprintf("%d sing-box processes run", len(s.singBoxes()))
+	})
+	if !app.choose("Show") {
+		t.Fatal("the tray menu's Show is greyed out")
+	}
+	app.waitWindow(true, 10*time.Second)
+
+	app.quit(true)
+	if code := app.waitExit(40 * time.Second); code != 0 {
+		t.Errorf("go-sing exited with code %d, want 0", code)
+	}
+	s.waitNoSingBox("Quit should end sing-box")
+	if reason := s.exitReason(record.PID); reason != "interrupt" {
+		t.Errorf("sing-box was ended without being asked to shut down (the reason it left: %q)", reason)
+	}
+}
+
+// TestHiddenWindowsAskedToClose is about tools that end a program by asking each of
+// its windows to close: go-sing has two hidden ones for its tray icon, and the
+// toolkit ends the program when either of them goes.
+func TestHiddenWindowsAskedToClose(t *testing.T) {
+	for _, which := range []struct {
+		name  string
+		match func(Window) bool
+	}{
+		{"the tray icon's window", func(window Window) bool { return window.Class == "SystrayClass" }},
+		{"the toolkit's hidden window", func(window Window) bool { return window.Title == "SystrayMonitor" }},
+		{"every window", func(Window) bool { return true }},
+	} {
+		t.Run(which.name, func(t *testing.T) {
+			s := newScenario(t, false)
+			app := s.installed(fakeConfig("asked-to-close", nil))
+			app.waitWindow(true, 20*time.Second)
+			app.mustPress("start")
+			record := s.waitLaunches(1)[0]
+			app.waitRunning()
+
+			all, err := admin.Windows()
+			if err != nil {
+				t.Fatal(err)
+			}
+			asked := 0
+			for _, window := range all {
+				if window.PID != app.PID || !which.match(window) {
+					continue
+				}
+				if err := admin.CloseWindow(window.Handle); err != nil {
+					t.Fatal(err)
+				}
+				asked++
+			}
+			if asked == 0 {
+				t.Fatal("go-sing has no such window")
+			}
+
+			if code := app.waitExit(40 * time.Second); code != 0 {
+				t.Errorf("go-sing exited with code %d, want 0", code)
+			}
+			s.waitNoSingBox("a go-sing that ends should take the VPN down with it")
+			if reason := s.exitReason(record.PID); reason != "interrupt" {
+				t.Errorf("sing-box was ended without being asked to shut down (the reason it left: %q)", reason)
+			}
+			s.assertNoGoSingLeft()
+		})
+	}
 }
 
 func TestRelaunchAfterBeingKilledRegainsControl(t *testing.T) {

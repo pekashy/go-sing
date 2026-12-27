@@ -194,6 +194,27 @@ func TestHalfWrittenSingBoxIsReplaced(t *testing.T) {
 	app.waitRunning()
 }
 
+// TestSingBoxThatIsTakenAwayIsFetchedAgain is about a virus scanner that removes
+// sing-box.exe while go-sing runs.
+func TestSingBoxThatIsTakenAwayIsFetchedAgain(t *testing.T) {
+	s := newScenario(t, false)
+	app := s.installed(fakeConfig("taken-away", nil))
+	fetched := s.content.Hits(s.archivePath(installedVersion))
+
+	s.eventually("sing-box.exe should let itself be removed", 20*time.Second, func() (bool, string) {
+		err := os.Remove(filepath.Join(s.dataDir, singBoxExe))
+		return err == nil, fmt.Sprint(err)
+	})
+	s.waitInstalled(fakebox, "a sing-box.exe that was taken away should be downloaded again")
+	if hits := s.content.Hits(s.archivePath(installedVersion)); hits != fetched+1 {
+		t.Errorf("the archive was fetched %d more times, want once", hits-fetched)
+	}
+	app.waitForStart("Start", true)
+	app.mustPress("start")
+	s.waitSingBoxRunning()
+	app.waitRunning()
+}
+
 func TestFirstRunSurvivesDeliveryOutage(t *testing.T) {
 	s := newScenario(t, false)
 	s.content.Handle("/delivery", serveStatus(http.StatusServiceUnavailable))

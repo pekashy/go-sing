@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -87,6 +88,54 @@ func TestTrayIconIsShown(t *testing.T) {
 		if strings.Contains(line, "systray icon") {
 			t.Errorf("go-sing has no usable icon for the notification area: %s", strings.TrimSpace(line))
 		}
+	}
+}
+
+// withRegionalFormat changes the user's regional format, from which the toolkit
+// takes its language, for the length of a test.
+func (s *scenario) withRegionalFormat(name string) {
+	s.t.Helper()
+	set := func(name string) (string, error) {
+		return user.Run("powershell.exe", "-NoProfile", "-Command", "$before = (Get-Culture).Name; Set-Culture "+name+"; $before")
+	}
+	before, err := set(name)
+	if err != nil || before == "" {
+		s.t.Fatalf("set the regional format: %v: %s", err, before)
+	}
+	s.t.Cleanup(func() {
+		if output, err := set(before); err != nil {
+			s.t.Errorf("put the regional format %q back: %v: %s", before, err, output)
+		}
+	})
+}
+
+// TestTrayMenuWhereWindowsIsNotSetToEnglish is about the toolkit's own quit item:
+// it adds one to a menu that ends with no item it knows for one, and under a
+// Russian regional format it looks for the Russian word.
+func TestTrayMenuWhereWindowsIsNotSetToEnglish(t *testing.T) {
+	s := newScenario(t, false)
+	s.withRegionalFormat("ru-RU")
+	app := s.installed(fakeConfig("regional-format", nil))
+	app.mustPress("start")
+	record := s.waitLaunches(1)[0]
+	state := app.waitRunning()
+
+	var labels []string
+	for _, item := range state.Tray {
+		labels = append(labels, item.Label)
+	}
+	if got, want := strings.Join(labels, " | "), "Show | Start VPN | Stop VPN | Quit"; got != want {
+		t.Errorf("the tray menu reads %q, want %q", got, want)
+	}
+
+	// The last item is the one that ends go-sing, whoever put it there.
+	app.post("/tray", url.Values{"label": {labels[len(labels)-1]}}, "")
+	if code := app.waitExit(40 * time.Second); code != 0 {
+		t.Errorf("go-sing exited with code %d, want 0", code)
+	}
+	s.waitNoSingBox("quitting from the tray menu should take the VPN down")
+	if reason := s.exitReason(record.PID); reason != "interrupt" {
+		t.Errorf("sing-box was ended without being asked to shut down (the reason it left: %q)", reason)
 	}
 }
 
