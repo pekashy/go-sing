@@ -113,7 +113,7 @@ func (a *App) setupUI() {
 
 	a.vpnController.OnChange(func() { a.onUI(a.updateButtonStates) })
 	a.vpnController.OnDeliveryConfig(a.adoptDefaultSubscription)
-	a.configWatcher = config.NewConfigWatcher(a.configFetcher, a, func() { a.onUI(a.showSingBoxConfig) })
+	a.configWatcher = config.NewConfigWatcher(a.configFetcher, a, func() { a.configSaved(true) })
 	a.configWatcher.Start()
 
 	a.window.Show()
@@ -223,7 +223,7 @@ func (a *App) handleUpdateConfig() {
 	a.Log("Fetching configuration from: " + url)
 
 	go func() {
-		_, err := a.configFetcher.FetchConfig(url)
+		changed, err := a.configFetcher.FetchConfig(url)
 		if err != nil {
 			a.Log("Error fetching config: " + err.Error())
 			return
@@ -236,9 +236,17 @@ func (a *App) handleUpdateConfig() {
 
 		a.configWatcher.UpdateURL(url)
 
-		a.onUI(a.showSingBoxConfig)
 		a.Log("Configuration updated successfully")
+		a.configSaved(changed)
 	}()
+}
+
+// configSaved shows the config, and says so when a running sing-box still has the one before: it reads its config only once.
+func (a *App) configSaved(changed bool) {
+	if changed && a.vpnController.Status().State != vpn.Stopped {
+		a.Log("The VPN keeps running with the previous config; the new one takes effect at the next start")
+	}
+	a.onUI(a.showSingBoxConfig)
 }
 
 func (a *App) loadAppConfig() {
@@ -256,12 +264,12 @@ func (a *App) loadAppConfig() {
 func (a *App) followSubscription(url string) {
 	a.configWatcher.UpdateURL(url)
 	go func() {
-		_, err := a.configFetcher.FetchConfig(url)
+		changed, err := a.configFetcher.FetchConfig(url)
 		if err != nil {
 			a.Log("Error auto-fetching sing-box config: " + err.Error())
 			return
 		}
-		a.onUI(a.showSingBoxConfig)
+		a.configSaved(changed)
 	}()
 }
 

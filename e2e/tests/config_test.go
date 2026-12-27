@@ -116,6 +116,41 @@ func TestConfigIsRefreshedInTheBackground(t *testing.T) {
 	}
 }
 
+// TestConfigChangeWhileTheVPNRuns is about a sing-box that reads its config once:
+// a new config in the window must not pass for the one that is in use.
+func TestConfigChangeWhileTheVPNRuns(t *testing.T) {
+	s := newScenario(t, false)
+	app := s.installed(fakeConfig("before-the-change", nil))
+	const hint = "takes effect at the next start"
+
+	app.mustPress("start")
+	running := s.waitSingBoxRunning()
+	app.waitRunning()
+	app.mustPress("Update Config")
+	if state := app.waitForLog("Configuration updated successfully", 15*time.Second); strings.Contains(state.Logs, hint) {
+		t.Errorf("the log speaks of a new config although the subscription has not changed:\n%s", indent(lastLines(state.Logs, 6)))
+	}
+
+	marker := "after-the-change-" + randomToken()
+	changed := fakeConfig(marker, nil)
+	s.serveSubscription("main", changed)
+	app.mustPress("Update Config")
+	s.eventually("config.json should hold the changed config", 20*time.Second, func() (bool, string) {
+		return s.readData("config.json") == changed, "it holds: " + s.readData("config.json")
+	})
+	app.waitForLog(hint, 10*time.Second)
+	if now := s.singBoxes(); len(now) != 1 || now[0].PID != running.PID {
+		t.Errorf("the change of the config disturbed the sing-box that runs: %v", now)
+	}
+
+	app.mustPress("stop")
+	s.waitNoSingBox("Stop should end sing-box")
+	app.waitStopped()
+	app.mustPress("start")
+	s.waitLaunches(2)
+	app.waitRunning()
+}
+
 func TestEmptyURLIsRefused(t *testing.T) {
 	s := newScenario(t, false)
 	config := fakeConfig("empty-url", nil)
