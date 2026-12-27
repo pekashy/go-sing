@@ -10,6 +10,11 @@ concurrency:
   group: e2e-${{ github.ref }}
   cancel-in-progress: true
 
+# Naming the shell makes a step fail when any command of a pipeline fails.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   windows:
     name: ${{ matrix.target }}
@@ -45,20 +50,29 @@ jobs:
             qemu-system-x86 qemu-utils ovmf wimtools xorriso libarchive-tools gcc-mingw-w64-x86-64
 
       - name: Build the Windows image
-        run: bash e2e/vm/build-image.sh ${{ matrix.target }}
+        run: bash e2e/vm/build-image.sh ${{ matrix.target }} 2>&1 | tee "$RUNNER_TEMP/build-image.log"
 
       - name: Run the tests
-        run: bash e2e/run.sh ${{ matrix.target }}
+        run: bash e2e/run.sh ${{ matrix.target }} 2>&1 | tee "$RUNNER_TEMP/tests.log"
 
+      # The end of each log becomes an annotation, which shows on the run's page
+      # without opening the log, and which can be read without signing in.
       - name: Summarise
         if: always()
         run: |
-          results="$(ls -d "$GOSING_VM_DIR"/results/*/* 2>/dev/null | tail -1)"
+          annotate() { # annotate <level> <title> <file> <lines>
+            [ -f "$3" ] || return 0
+            echo "::$1 title=$2::$(tail -n "$4" "$3" | python3 -c 'import sys; print(sys.stdin.read().replace("%", "%25").replace("\r", "").replace("\n", "%0A"))')"
+          }
+          results="$(ls -d "$GOSING_VM_DIR"/results/*/* 2>/dev/null | tail -1 || true)"
           if [ -n "$results" ] && [ -f "$results/test.json" ]; then
-            { echo '```'; python3 e2e/vm/summary.py "$results/test.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            python3 e2e/vm/summary.py "$results/test.json" > "$RUNNER_TEMP/summary.txt"
+            { echo '```'; cat "$RUNNER_TEMP/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            annotate notice "${{ matrix.target }} test results" "$RUNNER_TEMP/summary.txt" 60
           else
             echo 'The tests did not get as far as producing results.' >> "$GITHUB_STEP_SUMMARY"
-            tail -n 40 "$GOSING_VM_DIR"/build/*/provision.log 2>/dev/null || true
+            annotate error "${{ matrix.target }} image build" "$RUNNER_TEMP/build-image.log" 25
+            annotate error "${{ matrix.target }} test run" "$RUNNER_TEMP/tests.log" 25
           fi
 
       - name: Keep the log and the screenshots

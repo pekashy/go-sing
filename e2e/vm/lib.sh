@@ -13,6 +13,10 @@ VM_PASSWORD=gosing
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "[vm] $*" >&2; }
 
+# A script that stops on a failed command says which one it was.
+set -E
+trap 'status=$?; echo "error: ${BASH_SOURCE[0]##*/} line $LINENO: \"$BASH_COMMAND\" failed with status $status" >&2' ERR
+
 fetch() { # fetch <url> <file>
     [ -f "$2" ] && return 0
     log "downloading $(basename "$2")"
