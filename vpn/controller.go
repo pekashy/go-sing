@@ -63,7 +63,6 @@ type session interface {
 type Controller struct {
 	logger  Logger
 	fetcher *config.Fetcher
-	appDir  string
 	dataDir string
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -89,15 +88,14 @@ type Controller struct {
 }
 
 func NewController(logger Logger, fetcher *config.Fetcher) *Controller {
-	exe, _ := os.Executable()
-	appDir := filepath.Dir(exe)
+	// A fetcher that cannot name the folder says why whenever it is asked to read or write.
+	dataDir, _ := fetcher.DataDir()
 	ctx, cancel := context.WithCancel(context.Background())
 
 	return &Controller{
 		logger:     logger,
 		fetcher:    fetcher,
-		appDir:     appDir,
-		dataDir:    filepath.Join(appDir, config.GoSingDataDir),
+		dataDir:    dataDir,
 		ctx:        ctx,
 		cancel:     cancel,
 		launch:     launchSupervisor,

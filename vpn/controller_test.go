@@ -123,22 +123,15 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	r := &rig{t: t, log: &recorder{}, session: newFakeSession(), arrive: make(chan struct{})}
 	close(r.arrive)
-	r.controller = NewController(r.log, config.NewFetcher())
-	if err := os.RemoveAll(r.controller.dataDir); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(r.controller.dataDir, 0755); err != nil {
-		t.Fatal(err)
-	}
+	r.controller = NewController(r.log, config.NewFetcherIn(filepath.Join(t.TempDir(), config.GoSingDataDir)))
 	t.Cleanup(func() {
-		// Nothing of this test may still be at work when the next one uses the same folder.
+		// Nothing of this test may still be at work when its folder is removed.
 		r.controller.cancel()
 		select {
 		case r.session.events <- supervisor.Event{Kind: supervisor.EventLost}:
 		default:
 		}
 		r.waitFor(Stopped)
-		os.RemoveAll(r.controller.dataDir)
 	})
 	if err := os.WriteFile(r.controller.configPath(), []byte(`{"log": {}}`), 0644); err != nil {
 		t.Fatal(err)
@@ -437,10 +430,18 @@ func TestShutdownWhileTheSupervisorIsOnItsWay(t *testing.T) {
 }
 
 func TestPathsAreNextToTheExecutable(t *testing.T) {
-	r := newRig(t)
+	fetcher := config.NewFetcher()
+	controller := NewController(&recorder{}, fetcher)
+	defer controller.cancel()
 	exe, _ := os.Executable()
-	want := filepath.Join(filepath.Dir(exe), config.GoSingDataDir, config.SingBoxExeName)
-	if r.controller.singBoxPath() != want {
-		t.Errorf("sing-box is expected at %q, want %q", r.controller.singBoxPath(), want)
+	dataDir := filepath.Join(filepath.Dir(exe), config.GoSingDataDir)
+	if want := filepath.Join(dataDir, config.SingBoxExeName); controller.singBoxPath() != want {
+		t.Errorf("sing-box is expected at %q, want %q", controller.singBoxPath(), want)
+	}
+	if want := filepath.Join(dataDir, config.SingBoxConfigFile); controller.configPath() != want {
+		t.Errorf("the config is expected at %q, want %q", controller.configPath(), want)
+	}
+	if path, err := fetcher.GetConfigPath(); err != nil || path != controller.configPath() {
+		t.Errorf("the config is saved at %q (%v) and looked for at %q", path, err, controller.configPath())
 	}
 }

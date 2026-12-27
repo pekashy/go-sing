@@ -205,14 +205,30 @@ func (r *rig) installedIs(content []byte) bool {
 // builds with the same bytes differ as files.
 func (r *rig) sameSingBoxFile() func() bool {
 	r.t.Helper()
-	before, err := os.Stat(r.controller.singBoxPath())
+	before, err := identityOf(r.controller.singBoxPath())
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	return func() bool {
-		now, err := os.Stat(r.controller.singBoxPath())
+		now, err := identityOf(r.controller.singBoxPath())
 		return err == nil && os.SameFile(before, now)
 	}
+}
+
+// identityOf asks an open file: on Windows, what os.Stat returns looks the file up by its name only when it is compared.
+func identityOf(path string) (os.FileInfo, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return file.Stat()
+}
+
+// takeAway removes a program as a virus scanner might; Windows keeps the file of a program that has just ended for a moment longer.
+func takeAway(t *testing.T, path string) {
+	t.Helper()
+	eventually(t, filepath.Base(path)+" should let itself be removed", func() bool { return os.Remove(path) == nil })
 }
 
 func TestMissingSingBoxIsDownloaded(t *testing.T) {
@@ -469,9 +485,7 @@ func TestSingBoxThatVanishesIsFetchedAgain(t *testing.T) {
 	eventually(t, "the delivery config should be fetched", func() bool { return d.count("/delivery") == 1 })
 
 	d.set(func(d *deliveryServer) { d.down = true })
-	if err := os.Remove(r.controller.singBoxPath()); err != nil {
-		t.Fatal(err)
-	}
+	takeAway(t, r.controller.singBoxPath())
 	eventually(t, "a sing-box.exe that is gone should not count as installed", func() bool {
 		return r.controller.Status().SingBox == Missing
 	})
@@ -529,9 +543,7 @@ func TestWaitingBuildThatVanishesIsFetchedAgain(t *testing.T) {
 	r.startAndRun()
 	r.runInstaller()
 	eventually(t, "the new build should wait for the VPN to stop", func() bool { return r.controller.pendingBuild() != nil })
-	if err := os.Remove(filepath.Join(r.controller.dataDir, newSingBoxName)); err != nil {
-		t.Fatal(err)
-	}
+	takeAway(t, filepath.Join(r.controller.dataDir, newSingBoxName))
 
 	r.controller.StopVPN()
 	r.session.send(supervisor.MsgExited, "0")

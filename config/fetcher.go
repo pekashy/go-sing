@@ -34,15 +34,23 @@ const (
 
 type Fetcher struct {
 	client *http.Client
+	// dir is empty for the folder go-sing-data beside go-sing.exe.
+	dir string
 	// mutex makes every change to app_config.json and config.json one step.
 	mutex sync.Mutex
 }
 
 func NewFetcher() *Fetcher {
+	return NewFetcherIn("")
+}
+
+// NewFetcherIn is for tests, which must not touch the files of a go-sing that is in use.
+func NewFetcherIn(dir string) *Fetcher {
 	return &Fetcher{
 		client: &http.Client{
 			Timeout: 30 * time.Second,
 		},
+		dir: dir,
 	}
 }
 
@@ -98,13 +106,15 @@ func (f *Fetcher) FetchConfig(url string) (bool, error) {
 	return true, nil
 }
 
-func dataDir() (string, error) {
-	execPath, err := os.Executable()
-	if err != nil {
-		return "", fmt.Errorf("failed to get executable path: %w", err)
+func (f *Fetcher) DataDir() (string, error) {
+	dir := f.dir
+	if dir == "" {
+		execPath, err := os.Executable()
+		if err != nil {
+			return "", fmt.Errorf("failed to get executable path: %w", err)
+		}
+		dir = filepath.Join(filepath.Dir(execPath), GoSingDataDir)
 	}
-
-	dir := filepath.Join(filepath.Dir(execPath), GoSingDataDir)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", fmt.Errorf("failed to create data directory: %w", err)
 	}
@@ -112,7 +122,7 @@ func dataDir() (string, error) {
 }
 
 func (f *Fetcher) GetConfigPath() (string, error) {
-	dir, err := dataDir()
+	dir, err := f.DataDir()
 	if err != nil {
 		return "", err
 	}
@@ -122,11 +132,11 @@ func (f *Fetcher) GetConfigPath() (string, error) {
 func (f *Fetcher) LoadAppConfig() (*AppConfig, error) {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
-	return loadAppConfig()
+	return f.loadAppConfig()
 }
 
-func loadAppConfig() (*AppConfig, error) {
-	dir, err := dataDir()
+func (f *Fetcher) loadAppConfig() (*AppConfig, error) {
+	dir, err := f.DataDir()
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +163,7 @@ func (f *Fetcher) changeAppConfig(change func(*AppConfig) bool) (bool, error) {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	appConfig, err := loadAppConfig()
+	appConfig, err := f.loadAppConfig()
 	if err != nil {
 		return false, err
 	}
@@ -161,7 +171,7 @@ func (f *Fetcher) changeAppConfig(change func(*AppConfig) bool) (bool, error) {
 		return false, nil
 	}
 
-	dir, err := dataDir()
+	dir, err := f.DataDir()
 	if err != nil {
 		return false, err
 	}

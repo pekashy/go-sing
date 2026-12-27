@@ -32,4 +32,13 @@ jobs:
         run: go vet ${{ matrix.packages }}
 
       - name: Test
-        run: go test -count=1 ${{ matrix.packages }}
+        shell: bash
+        run: |
+          set -o pipefail
+          if go test -count=1 ${{ matrix.packages }} 2>&1 | tee test.log; then
+            exit 0
+          fi
+          # The failures become an annotation, which the run's page shows without the log.
+          grep -E -A 8 -- '^\s*--- FAIL|^panic:|^FAIL' test.log | head -n 60 | sed -e 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' > failures.txt
+          echo "::error title=Unit tests failed on ${{ matrix.os }}::$(cat failures.txt)"
+          exit 1
