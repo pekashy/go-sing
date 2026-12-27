@@ -154,6 +154,7 @@ the endpoint stands for something a user can do.
 | `GOSING_VM_GUI=1` | Show the VM's screen in a window. |
 | `GOSING_VM_CPUS`, `GOSING_VM_MEM` | The VM's size; 4 processors and 6G by default. |
 | `GOSING_VM_LIVE=0` | Boot Windows for every run and save no running machine. |
+| `GOSING_VM_INSTANCE=<name>` with `GOSING_VM_SSH_PORT=<port>` | A second VM of the same target, for a run beside another one. Both continue the same saved machine, each on a throwaway layer of its own. |
 
 `e2e/vm/vm.sh <target> ssh` opens PowerShell on the VM, `screenshot <file>` saves
 its screen, `down` shuts it down.

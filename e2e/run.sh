@@ -6,6 +6,7 @@
 #   e2e/run.sh win10-x64 -test.run 'TestTunnel'  some tests on Windows 10
 #
 # GOSING_VM_REUSE=1     use the VM that is already running, and leave it running
+# GOSING_VM_INSTANCE=n  with GOSING_VM_SSH_PORT: a second VM of the target, for a run beside another
 # GOSING_E2E_SCALE=n    multiply the tests' timeouts (emulated VMs are slow)
 # GOSING_E2E_RESULTS=d  where to put the log and the screenshots
 # GOSING_E2E_APP=f      test this go-sing.exe and not a build of the working tree
@@ -21,8 +22,8 @@ MESA_SHA256=13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c
 SINGBOX_VERSION=1.12.0-rc.4
 SINGBOX_SHA256=db397551845fdaf901e10dbcc25a5fabebd2a22a0f7fb49db0e6c9d96cd4a51f
 
-results="${GOSING_E2E_RESULTS:-$VM_DIR/results/$TARGET/$(date +%Y%m%d-%H%M%S)}"
-stage="$VM_DIR/stage/$TARGET"
+results="${GOSING_E2E_RESULTS:-$VM_DIR/results/$VM_NAME/$(date +%Y%m%d-%H%M%S)}"
+stage="$VM_DIR/stage/$VM_NAME"
 rm -rf "$stage"
 mkdir -p "$results" "$stage" "$DL_DIR"
 

@@ -45,7 +45,7 @@ case "$action" in
             [ "$QEMU_ACCEL" = tcg ] && boot_timeout=3600
             vm_wait_ssh "$boot_timeout" || { vm_kill; die "the VM did not answer on SSH within ${boot_timeout}s"; }
         fi
-        log "$TARGET is up"
+        log "$VM_NAME is up"
         ;;
     down)
         vm_stop "${1:-90}"

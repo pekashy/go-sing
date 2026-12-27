@@ -82,10 +82,14 @@ vm_target() {
     esac
 
     SSH_PORT="${GOSING_VM_SSH_PORT:-$SSH_PORT_DEFAULT}"
+    # A second machine of one target runs beside the first under a name and an SSH port of its own.
+    [ -z "${GOSING_VM_INSTANCE:-}" ] || [ -n "${GOSING_VM_SSH_PORT:-}" ] \
+        || die "GOSING_VM_INSTANCE needs GOSING_VM_SSH_PORT, because two VMs cannot share a port"
+    VM_NAME="$TARGET${GOSING_VM_INSTANCE:+-$GOSING_VM_INSTANCE}"
     DL_DIR="$VM_DIR/dl"
     BUILD_DIR="$VM_DIR/build/$TARGET"
     IMAGE_DIR="$VM_DIR/images/$TARGET"
-    RUN_DIR="$VM_DIR/run/$TARGET"
+    RUN_DIR="$VM_DIR/run/$VM_NAME"
     # The key lies with the image that trusts it, so that the two are cached and moved together.
     SSH_KEY="$IMAGE_DIR/id_ed25519"
     QMP_SOCK="$RUN_DIR/qmp.sock"
@@ -236,7 +240,7 @@ vm_live_usable() {
 # VM_NET_OPTS and VM_DRIVE_OPTS are appended to the network's and the disk's options.
 vm_start() {
     local disk="$1" vars="$2"; shift 2
-    vm_running && die "a VM for $TARGET is already running (pid $(cat "$PID_FILE"))"
+    vm_running && die "the VM $VM_NAME is already running (pid $(cat "$PID_FILE"))"
     vm_firmware
     vm_hardware
     mkdir -p "$RUN_DIR"
@@ -246,7 +250,7 @@ vm_start() {
     local display=(-display none)
     [ -n "${GOSING_VM_GUI:-}" ] && display=(-display "${GOSING_VM_GUI_BACKEND:-cocoa}")
 
-    log "starting $TARGET ($QEMU_ARCH, accel $QEMU_ACCEL, ssh port $SSH_PORT)"
+    log "starting $VM_NAME ($QEMU_ARCH, accel $QEMU_ACCEL, ssh port $SSH_PORT)"
     # QEMU's own -daemonize forks, and on macOS the forked copy crashes when its state is
     # saved; a session of its own lets QEMU outlive this script and a Ctrl+C all the same.
     python3 -c 'import os, sys
@@ -256,7 +260,7 @@ except OSError:
     pass
 os.execvp(sys.argv[1], sys.argv[1:])' \
         "qemu-system-$QEMU_ARCH" \
-        -name "gosing-$TARGET" \
+        -name "gosing-$VM_NAME" \
         "${VM_MACHINE[@]}" -accel "$VM_ACCEL" -smp "$VM_CPUS" -m "$VM_MEM" \
         -drive "if=pflash,format=raw,readonly=on,file=$FW_CODE" \
         -drive "if=pflash,format=raw,file=$vars" \
