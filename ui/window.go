@@ -113,35 +113,34 @@ func (a *App) handleStopVPN() {
 
 func (a *App) updateButtonStates() {
 	status := a.vpnController.Status()
-	label := a.startLabel(status)
+	label, startEnabled := startButton(status, a.configExists)
 	if a.startBtn.Text != label {
 		a.startBtn.SetText(label)
 	}
 
-	startEnabled := label == "Start" && status.State == vpn.Stopped
 	stopEnabled := status.State == vpn.Starting || status.State == vpn.Running
 	setEnabled(a.startBtn, startEnabled)
 	setEnabled(a.stopBtn, stopEnabled)
 	a.updateTrayItems(label, startEnabled, stopEnabled)
 }
 
-// startLabel is what the Start button reads; the button doubles as the status display.
-func (a *App) startLabel(status vpn.Status) string {
+// startButton is what the Start button reads, as it doubles as the status display, and whether it can be pressed.
+func startButton(status vpn.Status, haveConfig func() bool) (label string, enabled bool) {
 	switch {
 	case status.State == vpn.Starting:
-		return "Starting..."
+		return "Starting...", false
 	case status.State == vpn.Stopping:
-		return "Stopping..."
+		return "Stopping...", false
 	case status.State == vpn.Running:
-		return "Start"
+		return "Start", false
 	case status.SingBox == vpn.Checking:
-		return "Initializing..."
+		return "Initializing...", false
 	case status.SingBox == vpn.Missing:
-		return "Downloading..."
-	case !a.configExists():
-		return "No Config"
+		return "Downloading...", false
+	case !haveConfig():
+		return "No Config", false
 	}
-	return "Start"
+	return "Start", true
 }
 
 func setEnabled(button *widget.Button, enabled bool) {
