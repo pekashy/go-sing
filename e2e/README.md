@@ -1,0 +1,140 @@
+# End-to-end tests
+
+These tests run the real `go-sing.exe` on a real Windows desktop, inside a virtual
+machine. They start it the way a user does, press its buttons, and then check what
+happened to the sing-box process, to the network, and to the files next to the
+executable. One part of them uses the real sing-box with a TUN device and sends
+traffic through it.
+
+```
+e2e/vm/build-image.sh        # once: installs Windows into a VM image, unattended
+e2e/run.sh                   # builds go-sing and the tests, runs them in the VM
+e2e/run.sh -test.run Quit    # only the tests whose name contains "Quit"
+```
+
+The run prints every test as it finishes and ends with a list of the failed ones.
+The full log and the screenshots are in `.vm/results/<target>/<time>/`.
+
+## What you need
+
+| Host | Install | Default target |
+|------|---------|----------------|
+| macOS on Apple Silicon | `brew install go qemu wimlib xorriso mingw-w64` | `win11-arm64` |
+| Linux on x86-64 with KVM | `apt install golang qemu-system-x86 qemu-utils ovmf wimtools xorriso libarchive-tools gcc-mingw-w64-x86-64` | `win10-x64` |
+
+About 30 GB of disk space for each target. Everything large goes to `.vm/`, which
+git ignores; set `GOSING_VM_DIR` to keep it somewhere else.
+
+## Targets
+
+| Target | Windows | Runs at full speed on |
+|--------|---------|-----------------------|
+| `win11-arm64` | Windows 11 Pro 24H2, ARM64 | Apple Silicon (HVF) |
+| `win10-x64` | Windows 10 Pro 22H2, x64 | x86-64 Linux (KVM) |
+| `win11-x64` | Windows 11 Pro 24H2, x64 | x86-64 Linux (KVM) |
+
+go-sing is built for x64, as the released executable is. On `win11-arm64` Windows
+runs it, and the x64 sing-box, through its own x64 emulation, which is how go-sing
+runs on an ARM laptop.
+
+A target whose architecture differs from the host's still works, because QEMU then
+emulates the processor, but it is ten or more times slower: the installation takes
+hours, and the tests stretch their timeouts by a factor of ten.
+
+Pass the target as the first argument of either script: `e2e/run.sh win10-x64`.
+
+## The Windows image
+
+`build-image.sh` downloads Windows from the catalog that Microsoft's own Media
+Creation Tool uses, checks its checksum, and installs it with an answer file
+(`vm/autounattend.xml`). The copy is not activated; Windows does not need
+activation for anything the tests do. At the first logon `vm/provision.ps1` turns
+the machine into a test target:
+
+- an OpenSSH server, reachable only through a port forwarded to `127.0.0.1` on
+  the host, with a key that is generated into `.vm/keys/`;
+- the user `gosing`, an administrator who is logged on automatically, so that
+  there is always a desktop for go-sing's window;
+- UAC left on, so that a normal launch of go-sing is not elevated, exactly as on a
+  user's PC. Only the consent prompt is off, because nobody is there to click it.
+  The tests in `uac_test.go` switch the prompt back on and answer it with real
+  key presses;
+- a second volume `R:`, for the tests that run go-sing from the root of a drive;
+- Windows Update, the lock screen and standby off; Defender told to leave
+  `C:\e2e` alone.
+
+Every test run boots a throwaway copy of the image, so nothing a test does can
+leak into the next run.
+
+## How a run works
+
+1. `run.sh` cross-compiles `go-sing.exe`, the stand-in sing-box (`fakebox`) and
+   the test program, and downloads two things go-sing needs in the VM: the real
+   sing-box, and Mesa's software OpenGL, because the VM has no graphics card for
+   go-sing's window.
+2. It copies them to `C:\e2e\bin` and starts the test program as a scheduled task
+   of the logged-on user. A program started over SSH runs in a session without a
+   desktop, where go-sing's window cannot exist.
+3. The test program runs without administrator rights, like a user's programs. For
+   what needs those rights it starts a second copy of itself elevated, the agent
+   (`tests/agent.go`), and talks to it over a loopback connection.
+4. Each test gets a folder of its own with `go-sing.exe` in it, and a local web
+   server that plays the three servers go-sing talks to: the one with the delivery
+   config, the one with the sing-box release, and the subscription page.
+
+Most tests exist twice, as `…/user` and `…/admin`. In `user` go-sing is started
+normally and has to ask Windows to elevate sing-box; in `admin` go-sing itself runs
+as administrator and starts sing-box directly.
+
+### How the tests see and press things
+
+go-sing draws its window with OpenGL, so there are no native buttons for a testing
+tool to find. When the variable `GO_SING_AUTOMATION` holds a loopback address,
+go-sing serves a small HTTP endpoint there (`ui/automation.go`) that reports what
+the window shows and presses a button on the user interface thread, the way a
+click does. Without the variable the endpoint does not exist. One test,
+`TestMouseClicksReachTheButtons`, clicks with the real mouse instead, to show that
+the endpoint stands for something a user can do.
+
+`GO_SING_DELIVERY_URL` points go-sing at the test's delivery config.
+
+### The two sing-boxes
+
+- `fakebox` accepts sing-box's command line, records how it was started (its
+  arguments, working directory, whether it is elevated, whether it has a visible
+  console window), and then follows a script from the config it was given: print
+  these lines, exit with this code, write twenty thousand log lines. The tests
+  about starting, stopping, closing and updating use it.
+- The real sing-box runs in `tunnel_test.go`, with a config shaped like the one
+  users get: a TUN device that takes over the routing table and the DNS. Its way
+  out is a SOCKS server inside the test program, behind which a web site and a
+  DNS server live at addresses reserved for documentation. A request can reach
+  them only by travelling through sing-box, which is how the tests know that the
+  VPN carries traffic.
+
+## Options
+
+| Variable | Effect |
+|----------|--------|
+| `GOSING_VM_REUSE=1` | Use the VM that is already running and leave it running. With `e2e/vm/vm.sh <target> up` before, this saves the boot on every run. |
+| `GOSING_E2E_APP=<file>` | Test this `go-sing.exe` and not a build of the working tree. |
+| `GOSING_E2E_SCALE=<n>` | Multiply the tests' timeouts. |
+| `GOSING_E2E_RESULTS=<dir>` | Where to put the log and the screenshots. |
+| `GOSING_VM_GUI=1` | Show the VM's screen in a window. |
+| `GOSING_VM_CPUS`, `GOSING_VM_MEM` | The VM's size; 4 processors and 6G by default. |
+
+`e2e/vm/vm.sh <target> ssh` opens PowerShell on the VM, `screenshot <file>` saves
+its screen, `down` shuts it down.
+
+## When a test fails
+
+The log names the check that did not hold and then shows what go-sing's log window
+said, go-sing's standard error, the end of `sing-box.log`, and the processes that
+were running. A screenshot of the moment is in `screens/`, named after the test.
+The test's folder is kept in the VM under `C:\e2e\work`.
+
+## In GitHub Actions
+
+`.github/workflows/e2e.yml` installs Windows 10 and Windows 11 (x64) in KVM
+machines on a Linux runner and runs the same tests in them. It builds the images
+from scratch, which makes a run take about an hour for each Windows version.
