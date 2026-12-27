@@ -392,10 +392,15 @@ func (table *processTable) wait(pid uint32, timeout time.Duration) (WaitResult, 
 	}
 	select {
 	case <-entry.done:
-		return WaitResult{Exited: true, Code: entry.code}, nil
 	case <-time.After(timeout):
-		return WaitResult{}, nil
+		// With both ready, select picks either: a process that has ended must not pass for one that runs.
+		select {
+		case <-entry.done:
+		default:
+			return WaitResult{}, nil
+		}
 	}
+	return WaitResult{Exited: true, Code: entry.code}, nil
 }
 
 func runTool(exe string, args ...string) (string, error) {
