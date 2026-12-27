@@ -14,34 +14,103 @@ import (
 )
 
 func TestLogBookKeepsTheNewestLines(t *testing.T) {
+	for _, kind := range []struct {
+		name        string
+		fromSingBox bool
+		limit       int
+	}{
+		{"of sing-box", true, maxSingBoxLines},
+		{"of go-sing", false, maxOwnLines},
+	} {
+		t.Run(kind.name, func(t *testing.T) {
+			var book logBook
+			for i := 0; i < 5*kind.limit; i++ {
+				book.add(fmt.Sprint("line ", i), kind.fromSingBox)
+				if held := len(book.own) + len(book.singBox); held > 2*kind.limit {
+					t.Fatalf("the book holds %d lines", held)
+				}
+			}
+			lines := book.take()
+			if kind.fromSingBox {
+				if lines[0] != leftOutNote {
+					t.Fatalf("the view starts with %q, want the note that says where the earlier lines are", lines[0])
+				}
+				lines = lines[1:]
+			}
+			if len(lines) != kind.limit || lines[0] != fmt.Sprint("line ", 4*kind.limit) || lines[len(lines)-1] != fmt.Sprint("line ", 5*kind.limit-1) {
+				t.Errorf("the view gets %d lines, from %q to %q; want the newest %d", len(lines), lines[0], lines[len(lines)-1], kind.limit)
+			}
+			if text := book.text(); text != strings.Join(book.take(), "\n") {
+				t.Errorf("the text for the clipboard is not what the view shows")
+			}
+		})
+	}
+}
+
+func TestBusySingBoxDoesNotPushGoSingsOwnLinesOut(t *testing.T) {
 	var book logBook
-	for i := 0; i < 5*maxLogLines; i++ {
-		book.add(fmt.Sprint("line ", i))
-		if len(book.lines) > 2*maxLogLines {
-			t.Fatalf("the book holds %d lines", len(book.lines))
+	book.add("[12:00:00] Starting VPN connection...", false)
+	book.add("[sing-box LOG] the first line", true)
+	book.add("[12:00:01] VPN connection established", false)
+	for i := 0; i < 10*maxSingBoxLines; i++ {
+		book.add(fmt.Sprint("[sing-box LOG] chatter ", i), true)
+	}
+	book.add("[12:30:00] VPN connection lost: sing-box exited with code 1", false)
+	book.add("[sing-box LOG] the last line", true)
+
+	lines := book.take()
+	want := []string{"[12:00:00] Starting VPN connection...", "[12:00:01] VPN connection established", leftOutNote}
+	for i, line := range want {
+		if lines[i] != line {
+			t.Fatalf("line %d of the view is %q, want %q", i, lines[i], line)
 		}
 	}
-	lines := book.take()
-	if len(lines) != maxLogLines || lines[0] != fmt.Sprint("line ", 4*maxLogLines) || lines[len(lines)-1] != fmt.Sprint("line ", 5*maxLogLines-1) {
-		t.Errorf("the view gets %d lines, from %q to %q; want the newest %d", len(lines), lines[0], lines[len(lines)-1], maxLogLines)
+	if end := lines[len(lines)-3:]; end[0] != fmt.Sprint("[sing-box LOG] chatter ", 10*maxSingBoxLines-1) ||
+		end[1] != "[12:30:00] VPN connection lost: sing-box exited with code 1" || end[2] != "[sing-box LOG] the last line" {
+		t.Errorf("the view ends with %q, want the lines in the order they came", end)
 	}
-	if text := book.text(); text != strings.Join(lines, "\n") {
-		t.Errorf("the text for the clipboard is not what the view shows")
+	if len(lines) != 3+1+maxSingBoxLines {
+		t.Errorf("the view has %d lines, want go-sing's three, the note and sing-box's newest %d", len(lines), maxSingBoxLines)
+	}
+	if strings.Count(strings.Join(lines, "\n"), leftOutNote) != 1 {
+		t.Errorf("the note about the earlier lines appears more than once")
+	}
+}
+
+func TestQuietLogHasNoNoteAboutLinesLeftOut(t *testing.T) {
+	var book logBook
+	book.add("[12:00:00] Starting VPN connection...", false)
+	for i := 0; i < maxSingBoxLines; i++ {
+		book.add(fmt.Sprint("[sing-box LOG] ", i), true)
+	}
+	if lines := book.take(); len(lines) != maxSingBoxLines+1 || strings.Contains(strings.Join(lines, "\n"), leftOutNote) {
+		t.Errorf("%d lines are shown for %d that were added, or the note about lines left out is among them", len(lines), maxSingBoxLines+1)
+	}
+	book.add("[sing-box LOG] one more than fits", true)
+	if lines := book.take(); len(lines) != maxSingBoxLines+2 || lines[1] != leftOutNote {
+		t.Errorf("with one line too many the view has %d lines and its second is %q, want the note there", len(lines), lines[1])
+	}
+	// The book drops its oldest lines at twice the limit, and holds exactly the limit right after.
+	for len(book.singBox) != maxSingBoxLines {
+		book.add("[sing-box LOG] more", true)
+	}
+	if lines := book.take(); len(lines) != maxSingBoxLines+2 || lines[1] != leftOutNote {
+		t.Errorf("right after the book dropped lines, the view has %d lines and its second is %q, want the note there", len(lines), lines[1])
 	}
 }
 
 func TestLogBookAsksForOneRedrawAtATime(t *testing.T) {
 	var book logBook
-	if book.add("first") != logRefreshDelay {
+	if book.add("first", false) != logRefreshDelay {
 		t.Errorf("the first line did not ask for a redraw")
 	}
-	if book.add("second") != 0 {
+	if book.add("second", true) != 0 {
 		t.Errorf("a second redraw was asked for while one was on its way")
 	}
-	if book.text(); book.add("third") != 0 {
+	if book.text(); book.add("third", false) != 0 {
 		t.Errorf("reading the text for the clipboard counted as a redraw")
 	}
-	if book.take(); book.add("fourth") != logRefreshDelay {
+	if book.take(); book.add("fourth", true) != logRefreshDelay {
 		t.Errorf("after a redraw, a new line did not ask for the next one")
 	}
 }
@@ -49,21 +118,22 @@ func TestLogBookAsksForOneRedrawAtATime(t *testing.T) {
 func TestLogBookSlowsDownWhenRedrawsAreCostly(t *testing.T) {
 	var book logBook
 	book.redrawTook(300 * time.Millisecond)
-	if delay := book.add("a line"); delay != 900*time.Millisecond {
+	if delay := book.add("a line", false); delay != 900*time.Millisecond {
 		t.Errorf("after a redraw of 300ms the next one is asked for in %v, want three times as long", delay)
 	}
 	book.take()
 	book.redrawTook(time.Minute)
-	if delay := book.add("a line"); delay != maxRefreshDelay {
+	if delay := book.add("a line", false); delay != maxRefreshDelay {
 		t.Errorf("the wait for a redraw is %v, want it capped at %v", delay, maxRefreshDelay)
 	}
 }
 
 func TestLogBookCutsLongLinesBetweenCharacters(t *testing.T) {
+	// With one byte in front, the limit falls in the middle of a two-byte character.
 	var book logBook
-	book.add(strings.Repeat("я", maxLineLength))
+	book.add("a"+strings.Repeat("я", maxLineLength), true)
 	line := book.text()
-	if !utf8.ValidString(line) || !strings.HasSuffix(line, " ...") || len(line) > maxLineLength+4 {
+	if !utf8.ValidString(line) || !strings.HasSuffix(line, "я ...") || len(line) != maxLineLength-1+4 {
 		t.Errorf("a long line became %d bytes, valid=%v, ending %q", len(line), utf8.ValidString(line), line[len(line)-8:])
 	}
 }
