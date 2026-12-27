@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Builds the disk image of a Windows test VM, unattended, as two layers:
+# Builds the disk image of a Windows test VM, unattended, as three layers:
 #
 #   windows.qcow2  Windows as its installer leaves it, plus SSH access:
 #                  Microsoft's catalog -> ESD download -> setup ISO -> installation.
 #   base.qcow2     the test machine's settings (provision.ps1), stored as the
 #                  difference to windows.qcow2.
+#   live.*         that machine booted, logged on and paused: its memory (live.state)
+#                  and what the boot wrote to the disk (live.qcow2).
 #
 # A layer is rebuilt only when what it is made from has changed, so a change to
-# provision.ps1 costs minutes and not a new installation. Test runs boot throwaway
-# copies of base.qcow2.
+# provision.ps1 costs minutes and not a new installation. Test runs continue
+# throwaway copies of the saved running machine, or boot copies of base.qcow2 when
+# there is none (GOSING_VM_LIVE=0 builds none).
 #
 # usage: build-image.sh [target] [--reinstall] [--only-windows]
 #        build-image.sh [target] --windows-key   print what identifies the Windows layer
@@ -124,7 +127,7 @@ install_windows() {
         rm -rf "$media"
     fi
 
-    rm -f "$IMAGE_DIR"/windows.qcow2 "$IMAGE_DIR"/windows.qcow2.part "$IMAGE_DIR"/windows.vars.fd "$IMAGE_DIR"/windows.key "$IMAGE_DIR"/base.qcow2 "$IMAGE_DIR"/vars.fd "$IMAGE_DIR"/ready "$SSH_KEY" "$SSH_KEY.pub"
+    rm -f "$IMAGE_DIR"/windows.qcow2 "$IMAGE_DIR"/windows.qcow2.part "$IMAGE_DIR"/windows.vars.fd "$IMAGE_DIR"/windows.key "$IMAGE_DIR"/base.qcow2 "$IMAGE_DIR"/vars.fd "$IMAGE_DIR"/ready "$IMAGE_DIR"/live.* "$SSH_KEY" "$SSH_KEY.pub"
     ssh-keygen -q -t ed25519 -N '' -C gosing-e2e -f "$SSH_KEY"
 
     local unattend_dir="$BUILD_DIR/unattend"
@@ -206,7 +209,7 @@ install_windows() {
 
 # --- layer 2: the test machine's settings ---------------------------------------------
 provision() {
-    rm -f "$IMAGE_DIR/base.qcow2" "$IMAGE_DIR/vars.fd" "$IMAGE_DIR/ready"
+    rm -f "$IMAGE_DIR/base.qcow2" "$IMAGE_DIR/vars.fd" "$IMAGE_DIR/ready" "$IMAGE_DIR"/live.*
     # A relative name for the backing file keeps the image directory movable.
     (cd "$IMAGE_DIR" && qemu-img create -q -f qcow2 -F qcow2 -b windows.qcow2 base.qcow2)
     cp "$IMAGE_DIR/windows.vars.fd" "$IMAGE_DIR/vars.fd"
@@ -217,7 +220,13 @@ provision() {
 
     log "applying the test machine's settings"
     vm_ssh 'New-Item -ItemType Directory -Force C:\provision | Out-Null'
-    vm_scp_to "$VM_LIB_DIR/provision.ps1" "$VM_LIB_DIR/set-display.ps1" 'C:/provision/'
+    # On a slow machine the logon script of an earlier build can still hold its file open.
+    local try
+    for try in 1 2 3 4 5 6; do
+        vm_scp_to "$VM_LIB_DIR/provision.ps1" "$VM_LIB_DIR/set-display.ps1" 'C:/provision/' && break
+        [ "$try" -lt 6 ] || die "the provisioning scripts could not be copied to the VM"
+        sleep 20
+    done
     vm_ssh 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\provision\provision.ps1' >&2 \
         || die "provisioning failed (see the output above)"
 
@@ -232,6 +241,27 @@ provision() {
     vm_stop 300
     echo "$base_key" > "$IMAGE_DIR/ready"
     log "settings applied in $(( ($(date +%s) - start) / 60 )) min"
+}
+
+# --- layer 3: the running machine -----------------------------------------------------
+save_running() {
+    rm -f "$IMAGE_DIR"/live.*
+    (cd "$IMAGE_DIR" && qemu-img create -q -f qcow2 -F qcow2 -b base.qcow2 live.qcow2)
+    cp "$IMAGE_DIR/vars.fd" "$IMAGE_DIR/live.vars.fd"
+
+    local start; start="$(date +%s)"
+    # Booted with the network a test run has, so that Windows is saved in the state it will be used in.
+    VM_NET_OPTS="" vm_start "$IMAGE_DIR/live.qcow2" "$IMAGE_DIR/live.vars.fd"
+    vm_wait_ssh "$boot_timeout" || die "Windows did not answer on SSH within ${boot_timeout}s"
+    local settle=30
+    [ "$QEMU_ACCEL" = tcg ] && settle=240
+    log "letting the desktop settle for ${GOSING_VM_SETTLE:-$settle}s"
+    sleep "${GOSING_VM_SETTLE:-$settle}"
+
+    vm_qmp save-state "$IMAGE_DIR/live.state" || die "the running machine could not be saved (see $RUN_DIR/qemu.log)"
+    vm_kill
+    echo "$live_key" > "$IMAGE_DIR/live.key"
+    log "running machine saved in $(( $(date +%s) - start )) s; its memory takes $(du -h "$IMAGE_DIR/live.state" | cut -f1)"
 }
 
 trap 'vm_kill' EXIT
@@ -250,6 +280,14 @@ if [ -f "$IMAGE_DIR/base.qcow2" ] && [ "$(cat "$IMAGE_DIR/ready" 2>/dev/null)" =
     log "the settings layer is up to date"
 else
     provision
+fi
+if [ "${GOSING_VM_LIVE:-1}" != 0 ]; then
+    live_key="$(vm_live_key)"
+    if vm_live_usable; then
+        log "the saved running machine is up to date"
+    else
+        save_running
+    fi
 fi
 trap - EXIT
 log "image ready: $IMAGE_DIR/base.qcow2"

@@ -22,7 +22,7 @@ The full log and the screenshots are in `.vm/results/<target>/<time>/`.
 | macOS on Apple Silicon | `brew install go qemu wimlib xorriso mingw-w64` | `win11-arm64` |
 | Linux on x86-64 with KVM | `apt install golang qemu-system-x86 qemu-utils ovmf wimtools xorriso libarchive-tools gcc-mingw-w64-x86-64` | `win10-x64` |
 
-About 30 GB of disk space for each target. Everything large goes to `.vm/`, which
+About 35 GB of disk space for each target. Everything large goes to `.vm/`, which
 git ignores; set `GOSING_VM_DIR` to keep it somewhere else.
 
 ## Targets
@@ -50,23 +50,29 @@ Creation Tool uses, checks its checksum, and installs it with an answer file
 (`vm/autounattend.xml`). The copy is not activated; Windows does not need
 activation for anything the tests do.
 
-The image is built in two layers, so that the slow part is done once:
+The image is built in three layers, so that each slow step is done once:
 
-| Layer | File in `.vm/images/<target>/` | What is in it | Rebuilt when |
-|-------|--------------------------------|---------------|--------------|
+| Layer | Files in `.vm/images/<target>/` | What is in it | Rebuilt when |
+|-------|---------------------------------|---------------|--------------|
 | Windows | `windows.qcow2` | Windows as Setup leaves it, plus what `vm/bootstrap.ps1` adds at the first logon: an OpenSSH server and the automatic logon | the Windows release, the answer file or `bootstrap.ps1` changes |
 | Settings | `base.qcow2` | Only the difference to the layer below: what `vm/provision.ps1` changes, which the build script runs over SSH | `provision.ps1` or `set-display.ps1` changes |
+| Running machine | `live.state`, `live.qcow2` | The machine booted, logged on and paused: its memory, and what the boot wrote to the disk | the layer below, QEMU, the host's processor or the VM's size changes |
 
 Each layer carries a key, a checksum of everything it is made from. A run of
 `build-image.sh` compares the keys and rebuilds only the layers that are out of
 date. Installing Windows takes about 25 minutes on an Apple Silicon Mac; the
 settings layer takes about a minute and a half, so a change to `provision.ps1`
-no longer costs a new installation. `build-image.sh <target> --reinstall` starts
-from nothing.
+no longer costs a new installation; saving the running machine takes under a
+minute. `build-image.sh <target> --reinstall` starts from nothing.
 
-Every test run boots a third, throwaway layer on top of `base.qcow2`, so nothing a
-test does can leak into the next run, and a run never waits for a copy of the
-image.
+Every test run gets a throwaway layer of its own on top, so nothing a test does can
+leak into the next run, and a run never waits for a copy of the image. The run
+does not boot Windows: QEMU loads the saved memory and the machine carries on at
+its desktop, which takes about 4 seconds on an Apple Silicon Mac where a boot
+takes 15 to 20. The saved memory fits only the QEMU version, the processor and
+the VM size it was made with; when one of them differs, `vm.sh up` says so and
+boots `base.qcow2` instead, and the next `build-image.sh` saves a new one.
+`GOSING_VM_LIVE=0` turns the third layer off.
 
 The virtual machine has no network while the image is built. Windows therefore
 cannot start downloading updates in the middle of the build, and what the image
@@ -142,6 +148,7 @@ the endpoint stands for something a user can do.
 | `GOSING_E2E_RESULTS=<dir>` | Where to put the log and the screenshots. |
 | `GOSING_VM_GUI=1` | Show the VM's screen in a window. |
 | `GOSING_VM_CPUS`, `GOSING_VM_MEM` | The VM's size; 4 processors and 6G by default. |
+| `GOSING_VM_LIVE=0` | Boot Windows for every run and save no running machine. |
 
 `e2e/vm/vm.sh <target> ssh` opens PowerShell on the VM, `screenshot <file>` saves
 its screen, `down` shuts it down.
@@ -160,7 +167,8 @@ once for Windows 10 and once for Windows 11 (x64).
 
 The Windows layer of Windows 10 is kept in the repository's Actions cache under
 its key, so a run installs Windows 10 only when that key changes; the settings
-layer is rebuilt in every run. GitHub gives a repository 10 GB of cache, which
+layer is rebuilt in every run, and no running machine is saved, because a job
+boots its machine only once. GitHub gives a repository 10 GB of cache, which
 does not hold the layers of both Windows versions, so Windows 11 is installed in
 every run. The step "Report the size of the Windows layer" prints how large each
 layer is, compressed as the cache stores it.

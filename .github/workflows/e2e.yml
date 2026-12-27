@@ -37,6 +37,8 @@ jobs:
     env:
       # The runner's root disk is too small for a Windows image; /mnt has the room.
       GOSING_VM_DIR: /mnt/gosing-vm
+      # A job boots its machine once, so saving a running machine would cost more than it saves.
+      GOSING_VM_LIVE: '0'
     steps:
       - uses: actions/checkout@v4
 

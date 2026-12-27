@@ -4,10 +4,13 @@
 usage: qmp.py <socket> screendump <file.png>
        qmp.py <socket> sendkey <key>[-<key>...]     e.g. alt-y, esc, ret
        qmp.py <socket> powerdown | quit | status
+       qmp.py <socket> save-state <file>            pause the machine and write its state
+       qmp.py <socket> resume                       continue a machine started with -incoming
 """
 import json
 import socket
 import sys
+import time
 
 
 class QMP:
@@ -61,6 +64,25 @@ def main(argv):
             pass
     elif action == "status":
         print(json.dumps(qmp.command("query-status")))
+    elif action == "save-state":
+        # Paused first, so that the file and the disk hold the same moment.
+        qmp.command("stop")
+        qmp.command("migrate-set-parameters", **{"max-bandwidth": 0})
+        qmp.command("migrate", uri="file:" + argv[3])
+        while True:
+            info = qmp.command("query-migrate")
+            if info.get("status") == "completed":
+                break
+            if info.get("status") in ("failed", "cancelled"):
+                raise RuntimeError("saving the state %s: %s" % (info["status"], info.get("error-desc", "")))
+            time.sleep(0.2)
+    elif action == "resume":
+        while qmp.command("query-status")["status"] == "inmigrate":
+            time.sleep(0.1)
+        info = qmp.command("query-migrate")
+        if info.get("status") != "completed":
+            raise RuntimeError("loading the state: %s" % info.get("error-desc", info.get("status", "nothing was loaded")))
+        qmp.command("cont")
     else:
         print(__doc__, file=sys.stderr)
         return 2
@@ -68,4 +90,8 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    try:
+        sys.exit(main(sys.argv))
+    except (RuntimeError, OSError) as error:
+        print(f"qmp: {error}", file=sys.stderr)
+        sys.exit(1)

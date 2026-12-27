@@ -40,6 +40,11 @@ host_cpus() {
     getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4
 }
 
+host_cpu_model() {
+    sysctl -n machdep.cpu.brand_string 2>/dev/null && return 0
+    awk -F': ' '/^model name/ { print $2; exit }' /proc/cpuinfo 2>/dev/null || uname -m
+}
+
 sha_check() { # sha_check <1|256> <expected> <file>
     local actual
     if command -v shasum >/dev/null; then
@@ -180,16 +185,51 @@ vm_qmp() {
     python3 "$VM_LIB_DIR/qmp.py" "$QMP_SOCK" "$@"
 }
 
+# vm_wait_ssh [seconds]: false when the time is over or the VM is gone.
 vm_wait_ssh() {
     local timeout="${1:-300}" start; start="$(date +%s)"
     while :; do
         if vm_ssh 'echo ssh-ok' 2>/dev/null | grep -q ssh-ok; then
             return 0
         fi
-        vm_running || die "the VM stopped while waiting for SSH"
+        vm_running || { log "the VM stopped while waiting for SSH"; return 1; }
         [ $(($(date +%s) - start)) -ge "$timeout" ] && return 1
-        sleep 5
+        sleep 2
     done
+}
+
+# Sets the virtual machine's parts, apart from where its disk and its network end.
+vm_hardware() {
+    VM_ACCEL="$QEMU_ACCEL"
+    # An x86 guest assumes stronger memory ordering than an ARM host gives; QEMU then
+    # falls back to one emulation thread, which is too slow for Windows.
+    [ "$QEMU_ACCEL" = tcg ] && VM_ACCEL="tcg,thread=multi,tb-size=2048"
+    if [ "$QEMU_ARCH" = aarch64 ]; then
+        VM_MACHINE=(-machine virt,highmem=on -cpu host)
+        [ "$QEMU_ACCEL" = tcg ] && VM_MACHINE=(-machine virt -cpu max)
+        VM_DEVICES=(-device ramfb)
+        VM_NIC=virtio-net-pci
+    else
+        VM_MACHINE=(-machine q35 -cpu host)
+        [ "$QEMU_ACCEL" = tcg ] && VM_MACHINE=(-machine q35 -cpu Haswell-v4)
+        VM_DEVICES=(-vga std)
+        VM_NIC=e1000
+    fi
+    VM_DEVICES+=(-device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0)
+}
+
+# vm_live_key: a saved running machine can be continued only by the same QEMU, on
+# the same processor, as the same virtual hardware; the key names all three.
+vm_live_key() {
+    vm_hardware
+    local qemu; qemu="$("qemu-system-$QEMU_ARCH" --version)"
+    digest "$(cat "$IMAGE_DIR/ready" 2>/dev/null)" "${qemu%%$'\n'*}" "$(host_cpu_model)" \
+        "$VM_ACCEL" "${VM_MACHINE[*]}" "${VM_DEVICES[*]}" "$VM_NIC" "$VM_CPUS" "$VM_MEM"
+}
+
+vm_live_usable() {
+    [ "${GOSING_VM_LIVE:-1}" != 0 ] && [ -f "$IMAGE_DIR/live.qcow2" ] && [ -f "$IMAGE_DIR/live.state" ] \
+        && [ "$(cat "$IMAGE_DIR/live.key" 2>/dev/null)" = "$(vm_live_key)" ]
 }
 
 # vm_start <disk.qcow2> <vars.fd> [extra qemu args...]
@@ -198,57 +238,60 @@ vm_start() {
     local disk="$1" vars="$2"; shift 2
     vm_running && die "a VM for $TARGET is already running (pid $(cat "$PID_FILE"))"
     vm_firmware
+    vm_hardware
     mkdir -p "$RUN_DIR"
     rm -f "$QMP_SOCK" "$PID_FILE"
+    : > "$RUN_DIR/qemu.log"
 
     local display=(-display none)
     [ -n "${GOSING_VM_GUI:-}" ] && display=(-display "${GOSING_VM_GUI_BACKEND:-cocoa}")
 
-    local accel="$QEMU_ACCEL"
-    # An x86 guest assumes stronger memory ordering than an ARM host gives; QEMU then
-    # falls back to one emulation thread, which is too slow for Windows.
-    [ "$accel" = tcg ] && accel="tcg,thread=multi,tb-size=2048"
-
-    local machine=() devices=()
-    if [ "$QEMU_ARCH" = aarch64 ]; then
-        machine=(-machine virt,highmem=on -cpu host)
-        [ "$QEMU_ACCEL" = tcg ] && machine=(-machine virt -cpu max)
-        devices=(
-            -device ramfb
-            -device qemu-xhci,id=xhci
-            -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
-            -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22${VM_NET_OPTS:-}"
-            -device virtio-net-pci,netdev=n0
-        )
-    else
-        machine=(-machine q35 -cpu host)
-        [ "$QEMU_ACCEL" = tcg ] && machine=(-machine q35 -cpu Haswell-v4)
-        devices=(
-            -vga std
-            -device qemu-xhci,id=xhci
-            -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
-            -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22${VM_NET_OPTS:-}"
-            -device e1000,netdev=n0
-        )
-    fi
-
     log "starting $TARGET ($QEMU_ARCH, accel $QEMU_ACCEL, ssh port $SSH_PORT)"
-    "qemu-system-$QEMU_ARCH" \
+    # QEMU's own -daemonize forks, and on macOS the forked copy crashes when its state is
+    # saved; a session of its own lets QEMU outlive this script and a Ctrl+C all the same.
+    python3 -c 'import os, sys
+try:
+    os.setsid()
+except OSError:
+    pass
+os.execvp(sys.argv[1], sys.argv[1:])' \
+        "qemu-system-$QEMU_ARCH" \
         -name "gosing-$TARGET" \
-        "${machine[@]}" -accel "$accel" -smp "$VM_CPUS" -m "$VM_MEM" \
+        "${VM_MACHINE[@]}" -accel "$VM_ACCEL" -smp "$VM_CPUS" -m "$VM_MEM" \
         -drive "if=pflash,format=raw,readonly=on,file=$FW_CODE" \
         -drive "if=pflash,format=raw,file=$vars" \
         -drive "if=none,id=hd0,format=qcow2,file=$disk,discard=unmap,detect-zeroes=unmap${VM_DRIVE_OPTS:-}" \
         -device nvme,drive=hd0,serial=gosing-hd0,bootindex=0 \
-        "${devices[@]}" \
+        "${VM_DEVICES[@]}" \
+        -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22${VM_NET_OPTS:-}" \
+        -device "$VM_NIC,netdev=n0" \
         -rtc base=utc,clock=host \
         -qmp "unix:$QMP_SOCK,server=on,wait=off" \
         -monitor none -serial none \
         "${display[@]}" \
         -pidfile "$PID_FILE" \
-        -D "$RUN_DIR/qemu.log" \
-        "$@" \
-        -daemonize
+        "$@" </dev/null >>"$RUN_DIR/qemu.log" 2>&1 &
+    local qemu=$! waited=0
+    until [ -S "$QMP_SOCK" ] && [ -s "$PID_FILE" ]; do
+        kill -0 "$qemu" 2>/dev/null || die "QEMU did not start: $(tail -n 3 "$RUN_DIR/qemu.log")"
+        waited=$((waited + 1))
+        [ "$waited" -lt 300 ] || die "QEMU did not open its control socket"
+        sleep 0.1
+    done
+}
+
+# vm_resume <disk.qcow2> <vars.fd>: continue the saved running machine on a copy of its disk.
+vm_resume() {
+    vm_start "$1" "$2" -incoming "file:$IMAGE_DIR/live.state"
+    local wait=90
+    [ "$QEMU_ACCEL" = tcg ] && wait=600
+    if vm_qmp resume && vm_wait_ssh "$wait"; then
+        # The machine's clock stopped when it was saved.
+        vm_ssh "Set-Date -Date (Get-Date '$(date -u +%Y-%m-%dT%H:%M:%SZ)') | Out-Null" || true
+        return 0
+    fi
+    vm_kill
+    return 1
 }
 
 # vm_stop: ask Windows to shut down, then make sure QEMU is gone.
