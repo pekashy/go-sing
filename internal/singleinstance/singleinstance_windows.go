@@ -3,7 +3,9 @@
 package singleinstance
 
 import (
+	"errors"
 	"fmt"
+	"runtime"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -21,18 +23,19 @@ var (
 	procAllowSetForegroundWindow = windows.NewLazySystemDLL("user32.dll").NewProc("AllowSetForegroundWindow")
 )
 
-// Lock is held by the one go-sing of the session.
 type Lock struct {
-	mutex    windows.Handle
 	event    windows.Handle
 	calls    chan struct{}
 	released atomic.Bool
 	// deaf is closed when nothing listens for calls any more.
 	deaf chan struct{}
+	// free tells the thread that owns the mutex to give it up, and freed is closed when it has.
+	free, freed chan struct{}
 }
 
-// Acquire reports whether this is the only go-sing; a later one has called the
-// first one's window up before it returns, and gets no lock.
+var errHeld = errors.New("another go-sing holds the lock")
+
+// Acquire reports whether this is the only go-sing; a later one has called the first one's window up before it returns, and gets no lock.
 func Acquire() (first bool, lock *Lock, err error) {
 	attributes, err := sharedWithTheSession()
 	if err != nil {
@@ -41,21 +44,18 @@ func Acquire() (first bool, lock *Lock, err error) {
 	name, _ := windows.UTF16PtrFromString(lockName)
 	call, _ := windows.UTF16PtrFromString(callName)
 
-	mutex, err := windows.CreateMutex(attributes, false, name)
-	switch err {
+	lock = &Lock{calls: make(chan struct{}, 1), deaf: make(chan struct{}), free: make(chan struct{}), freed: make(chan struct{})}
+	taken := make(chan error, 1)
+	go lock.own(name, attributes, taken)
+	switch err := <-taken; err {
 	case nil:
-	case windows.ERROR_ALREADY_EXISTS:
-		windows.CloseHandle(mutex)
-		callFirst(call)
-		return false, nil, nil
-	case windows.ERROR_ACCESS_DENIED:
+	case errHeld:
 		callFirst(call)
 		return false, nil, nil
 	default:
-		return false, nil, fmt.Errorf("CreateMutex: %w", err)
+		return false, nil, err
 	}
 
-	lock = &Lock{mutex: mutex, calls: make(chan struct{}, 1), deaf: make(chan struct{})}
 	lock.event, err = windows.CreateEvent(attributes, 0, 0, call)
 	if err != nil && err != windows.ERROR_ALREADY_EXISTS {
 		close(lock.deaf)
@@ -63,6 +63,40 @@ func Acquire() (first bool, lock *Lock, err error) {
 	}
 	go lock.listen()
 	return true, lock, nil
+}
+
+// own holds the mutex on a thread of its own: Windows frees a mutex when the thread that took it ends, also in a go-sing that hangs while it exits and so keeps its handles.
+func (l *Lock) own(name *uint16, attributes *windows.SecurityAttributes, taken chan<- error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	mutex, err := windows.CreateMutex(attributes, false, name)
+	switch err {
+	case nil, windows.ERROR_ALREADY_EXISTS:
+	case windows.ERROR_ACCESS_DENIED:
+		taken <- errHeld
+		return
+	default:
+		taken <- fmt.Errorf("CreateMutex: %w", err)
+		return
+	}
+	switch state, err := windows.WaitForSingleObject(mutex, 0); state {
+	case windows.WAIT_OBJECT_0, windows.WAIT_ABANDONED:
+	case uint32(windows.WAIT_TIMEOUT):
+		windows.CloseHandle(mutex)
+		taken <- errHeld
+		return
+	default:
+		windows.CloseHandle(mutex)
+		taken <- fmt.Errorf("WaitForSingleObject: %w", err)
+		return
+	}
+	taken <- nil
+
+	<-l.free
+	windows.ReleaseMutex(mutex)
+	windows.CloseHandle(mutex)
+	close(l.freed)
 }
 
 func (l *Lock) listen() {
@@ -99,7 +133,11 @@ func (l *Lock) Release() {
 	case <-l.deaf:
 	case <-time.After(time.Second):
 	}
-	windows.CloseHandle(l.mutex)
+	close(l.free)
+	select {
+	case <-l.freed:
+	case <-time.After(time.Second):
+	}
 }
 
 // sharedWithTheSession lets a go-sing without administrator rights reach the
