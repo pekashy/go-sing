@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Unattended install of Windows 11 Pro (ARM64) for the go-sing end-to-end test VM.
-  The image is a throwaway test machine reachable only through a port forwarded to
-  127.0.0.1 on the host, hence the fixed account name and password.
+  Unattended install of Windows 10 or 11 Pro for the go-sing end-to-end test VM;
+  build-image.sh puts in the processor architecture. The image is a throwaway test
+  machine reachable only through a port forwarded to 127.0.0.1 on the host, hence
+  the fixed account name and password.
 -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
   <settings pass="windowsPE">
@@ -175,8 +176,8 @@
       <FirstLogonCommands>
         <SynchronousCommand wcm:action="add">
           <Order>1</Order>
-          <Description>Provision the go-sing test VM</Description>
-          <CommandLine>cmd.exe /c "for %d in (C D E F G H I J K) do if exist %d:\provision\provision.ps1 powershell.exe -NoProfile -ExecutionPolicy Bypass -File %d:\provision\provision.ps1"</CommandLine>
+          <Description>Give the host access to the go-sing test VM</Description>
+          <CommandLine>cmd.exe /c "for %d in (C D E F G H I J K) do if exist %d:\provision\bootstrap.ps1 powershell.exe -NoProfile -ExecutionPolicy Bypass -File %d:\provision\bootstrap.ps1"</CommandLine>
         </SynchronousCommand>
       </FirstLogonCommands>
     </component>

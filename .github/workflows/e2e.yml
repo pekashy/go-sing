@@ -1,14 +1,18 @@
 name: e2e
 
-# Installs Windows in a KVM virtual machine on the runner and runs the end-to-end
-# tests of go-sing in it. One run takes about an hour per Windows version.
+# Runs the end-to-end tests of go-sing in a Windows virtual machine on the runner.
+# How the machine's disk image is built, and what of it the cache of GitHub Actions
+# keeps between runs, is described under "The Windows image" and "In GitHub
+# Actions" in e2e/README.md.
 on:
   workflow_dispatch:
   push:
 
+# A run that is installing Windows is left to finish, because the next run needs
+# what it puts into the cache; of the runs that wait behind it only the newest starts.
 concurrency:
   group: e2e-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 # Naming the shell makes a step fail when any command of a pipeline fails.
 defaults:
@@ -23,7 +27,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [win10-x64, win11-x64]
+        include:
+          # A repository's caches may take 10 GB together, which is less than the two
+          # installed Windows versions need; the larger one is installed in every run.
+          - target: win10-x64
+            cache: true
+          - target: win11-x64
+            cache: false
     env:
       # The runner's root disk is too small for a Windows image; /mnt has the room.
       GOSING_VM_DIR: /mnt/gosing-vm
@@ -49,8 +59,48 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-utils ovmf wimtools xorriso libarchive-tools gcc-mingw-w64-x86-64
 
-      - name: Build the Windows image
-        run: bash e2e/vm/build-image.sh ${{ matrix.target }} 2>&1 | tee "$RUNNER_TEMP/build-image.log"
+      - name: Identify the Windows layer
+        id: windows
+        if: matrix.cache
+        run: |
+          key="$(bash e2e/vm/build-image.sh ${{ matrix.target }} --windows-key)"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Take the Windows layer from the cache
+        id: cache
+        if: matrix.cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.GOSING_VM_DIR }}/images/${{ matrix.target }}/windows.*
+            ${{ env.GOSING_VM_DIR }}/images/${{ matrix.target }}/id_ed25519*
+          key: windows-${{ matrix.target }}-${{ steps.windows.outputs.key }}
+
+      - name: Install Windows
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: bash e2e/vm/build-image.sh ${{ matrix.target }} --only-windows 2>&1 | tee "$RUNNER_TEMP/build-image.log"
+
+      # The sizes say whether the choice in the matrix above still holds.
+      - name: Report the size of the Windows layer
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          cd "$GOSING_VM_DIR/images/${{ matrix.target }}"
+          plain="$(du -h windows.qcow2 | cut -f1)"
+          packed="$(zstd -T0 --long=30 -c windows.qcow2 | wc -c | awk '{printf "%.1f GiB", $1 / 1073741824}')"
+          echo "::notice title=${{ matrix.target }} Windows layer::$plain on disk, about $packed in the cache"
+
+      # Saved before the tests run, so that a failing test does not cost the next run an installation.
+      - name: Put the Windows layer into the cache
+        if: matrix.cache && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.GOSING_VM_DIR }}/images/${{ matrix.target }}/windows.*
+            ${{ env.GOSING_VM_DIR }}/images/${{ matrix.target }}/id_ed25519*
+          key: windows-${{ matrix.target }}-${{ steps.windows.outputs.key }}
+
+      - name: Apply the test machine's settings
+        run: bash e2e/vm/build-image.sh ${{ matrix.target }} 2>&1 | tee -a "$RUNNER_TEMP/build-image.log"
 
       - name: Run the tests
         run: bash e2e/run.sh ${{ matrix.target }} 2>&1 | tee "$RUNNER_TEMP/tests.log"

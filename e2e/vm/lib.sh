@@ -25,6 +25,21 @@ fetch() { # fetch <url> <file>
     mv "$2.part" "$2"
 }
 
+# digest <string|@file>...: one hash over the strings and the contents of the files.
+digest() {
+    local item
+    for item in "$@"; do
+        case "$item" in
+            @*) cat "${item#@}" ;;
+            *) printf '%s\n' "$item" ;;
+        esac
+    done | if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1
+}
+
+host_cpus() {
+    getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4
+}
+
 sha_check() { # sha_check <1|256> <expected> <file>
     local actual
     if command -v shasum >/dev/null; then
@@ -66,8 +81,8 @@ vm_target() {
     BUILD_DIR="$VM_DIR/build/$TARGET"
     IMAGE_DIR="$VM_DIR/images/$TARGET"
     RUN_DIR="$VM_DIR/run/$TARGET"
-    KEY_DIR="$VM_DIR/keys"
-    SSH_KEY="$KEY_DIR/id_ed25519"
+    # The key lies with the image that trusts it, so that the two are cached and moved together.
+    SSH_KEY="$IMAGE_DIR/id_ed25519"
     QMP_SOCK="$RUN_DIR/qmp.sock"
     PID_FILE="$RUN_DIR/qemu.pid"
 
@@ -178,6 +193,7 @@ vm_wait_ssh() {
 }
 
 # vm_start <disk.qcow2> <vars.fd> [extra qemu args...]
+# VM_NET_OPTS and VM_DRIVE_OPTS are appended to the network's and the disk's options.
 vm_start() {
     local disk="$1" vars="$2"; shift 2
     vm_running && die "a VM for $TARGET is already running (pid $(cat "$PID_FILE"))"
@@ -201,7 +217,7 @@ vm_start() {
             -device ramfb
             -device qemu-xhci,id=xhci
             -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
-            -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22"
+            -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22${VM_NET_OPTS:-}"
             -device virtio-net-pci,netdev=n0
         )
     else
@@ -211,7 +227,7 @@ vm_start() {
             -vga std
             -device qemu-xhci,id=xhci
             -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
-            -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22"
+            -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22${VM_NET_OPTS:-}"
             -device e1000,netdev=n0
         )
     fi
@@ -222,7 +238,7 @@ vm_start() {
         "${machine[@]}" -accel "$accel" -smp "$VM_CPUS" -m "$VM_MEM" \
         -drive "if=pflash,format=raw,readonly=on,file=$FW_CODE" \
         -drive "if=pflash,format=raw,file=$vars" \
-        -drive "if=none,id=hd0,format=qcow2,file=$disk,discard=unmap,detect-zeroes=unmap" \
+        -drive "if=none,id=hd0,format=qcow2,file=$disk,discard=unmap,detect-zeroes=unmap${VM_DRIVE_OPTS:-}" \
         -device nvme,drive=hd0,serial=gosing-hd0,bootindex=0 \
         "${devices[@]}" \
         -rtc base=utc,clock=host \
