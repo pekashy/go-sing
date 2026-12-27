@@ -220,7 +220,8 @@ provision() {
 
     log "applying the test machine's settings"
     # A copy that an earlier build left behind can be read-only, and scp cannot replace such a file.
-    vm_ssh 'New-Item -ItemType Directory -Force C:\provision | Out-Null; Remove-Item -Force C:\provision\provision.ps1, C:\provision\set-display.ps1 -ErrorAction SilentlyContinue'
+    vm_ssh 'New-Item -ItemType Directory -Force C:\provision | Out-Null
+            Get-ChildItem C:\provision -File | Where-Object Name -in provision.ps1, set-display.ps1 | Remove-Item -Force'
     vm_scp_to "$VM_LIB_DIR/provision.ps1" "$VM_LIB_DIR/set-display.ps1" 'C:/provision/'
     vm_ssh 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\provision\provision.ps1' >&2 \
         || die "provisioning failed (see the output above)"
