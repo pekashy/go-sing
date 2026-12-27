@@ -429,9 +429,7 @@ type toolbarButton struct {
 	String  uintptr
 }
 
-// trayIconOwners lists the windows whose icons the notification area holds, the
-// hidden ones too. Windows 10 keeps the icons in two toolbars that a program can
-// read; where there are no such toolbars, readable is false.
+// trayIconOwners reads the two toolbars in which Windows 10 keeps the notification area's icons, the hidden ones too; readable is false where there are no such toolbars.
 func trayIconOwners() (owners []uintptr, readable bool, err error) {
 	shown := findWindow(findWindow(findWindow(findWindow(0, "Shell_TrayWnd"), "TrayNotifyWnd"), "SysPager"), "ToolbarWindow32")
 	if shown == 0 {

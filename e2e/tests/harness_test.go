@@ -32,6 +32,8 @@ var (
 	flagLog   = flag.String("e2e.log", "", "write the test output to this file; the exit code goes to <file>.exit")
 	flagHost  = flag.String("e2e.host", "", "URL of the helper on the VM's host, for UAC key presses and screenshots")
 	flagScale = flag.Float64("e2e.scale", 1, "multiply every timeout by this factor, for slow machines")
+	flagDone  = flag.String("e2e.done", "", "a file that names the tests an earlier part of the run has finished, one a line; they do not run again")
+	flagSpoil = flag.String("e2e.spoil", "", `to try the restart of the machine: "after:<test>" or "before:<test>" counts as a process that cannot be ended`)
 )
 
 const (
@@ -83,7 +85,33 @@ func runTests(m *testing.M) (code int) {
 		return 2
 	}
 	defer admin.(*remoteSys).stop()
+	if err := skipDone(); err != nil {
+		fmt.Fprintln(os.Stdout, "cannot run the end-to-end tests:", err)
+		return 2
+	}
 	return m.Run()
+}
+
+func skipDone() error {
+	if *flagDone == "" {
+		return nil
+	}
+	names, err := os.ReadFile(*flagDone)
+	if err != nil {
+		return err
+	}
+	var patterns []string
+	if given := flag.Lookup("test.skip").Value.String(); given != "" {
+		patterns = append(patterns, given)
+	}
+	for _, name := range strings.Fields(string(names)) {
+		elements := strings.Split(name, "/")
+		for i, element := range elements {
+			elements[i] = "^" + regexp.QuoteMeta(element) + "$"
+		}
+		patterns = append(patterns, strings.Join(elements, "/"))
+	}
+	return flag.Set("test.skip", strings.Join(patterns, "|"))
 }
 
 func recordExit(code int) {
@@ -95,13 +123,16 @@ func recordExit(code int) {
 // testLimit is several times what the slowest test takes; one that runs longer is stuck.
 const testLimit = 10 * time.Minute
 
-const exitStuck = 3
+// run.sh goes on in a fresh machine after either of these exit codes.
+const (
+	exitStuck   = 3
+	exitSpoiled = 4
+)
 
 // endRunIfStuck keeps one test that never returns from holding up the run for hours.
 func (s *scenario) endRunIfStuck() {
-	started := time.Now()
 	stuck := time.AfterFunc(scaled(testLimit), func() {
-		fmt.Printf("--- FAIL: %s (%.2fs)\n", s.t.Name(), time.Since(started).Seconds())
+		fmt.Printf("--- FAIL: %s (%.2fs)\n", s.t.Name(), time.Since(s.started).Seconds())
 		fmt.Printf("FAIL: %s did not end within %v, so the run stops here; the stacks of all goroutines follow\n", s.t.Name(), scaled(testLimit))
 		pprof.Lookup("goroutine").WriteTo(os.Stdout, 2)
 		// Without the closing line that a finished run prints, test2json drops the failure above.
@@ -111,6 +142,28 @@ func (s *scenario) endRunIfStuck() {
 		os.Exit(exitStuck)
 	})
 	s.t.Cleanup(func() { stuck.Stop() })
+}
+
+// endRunOnSpoiledMachine keeps a process that cannot be ended from failing every test that follows.
+func (s *scenario) endRunOnSpoiledMachine(left string, byThisTest bool) {
+	if byThisTest {
+		fmt.Printf("    %s cannot be ended after %s, so the run stops here\n", left, s.t.Name())
+		fmt.Printf("--- FAIL: %s (%.2fs)\n", s.t.Name(), time.Since(s.started).Seconds())
+	} else {
+		fmt.Printf("    an earlier test left %s, which cannot be ended, so the run stops before %s\n", left, s.t.Name())
+	}
+	fmt.Println("FAIL")
+	host.screenshot(s.name + "__spoiled")
+	recordExit(exitSpoiled)
+	os.Exit(exitSpoiled)
+}
+
+func pretendSpoiled(moment string, t *testing.T) string {
+	// Only the first part of a run pretends, or the run would never get past the test.
+	if *flagDone == "" && *flagSpoil == moment+":"+t.Name() {
+		return "a process that -e2e.spoil made up"
+	}
+	return ""
 }
 
 func prepare() error {
@@ -228,6 +281,7 @@ const (
 // go-sing will find when it looks for its delivery config and its subscription.
 type scenario struct {
 	t           *testing.T
+	started     time.Time
 	admin       bool
 	name        string
 	home        string
@@ -240,15 +294,20 @@ type scenario struct {
 
 var unsafeInName = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
 
+var lastScenarioOf string
+
 func newScenario(t *testing.T, elevated bool) *scenario {
 	return newScenarioIn(t, elevated, plainDir)
 }
 
 func newScenarioIn(t *testing.T, elevated bool, kind dirKind) *scenario {
 	t.Helper()
-	s := &scenario{t: t, admin: elevated, name: unsafeInName.ReplaceAllString(t.Name(), "_")}
+	s := &scenario{t: t, started: time.Now(), admin: elevated, name: unsafeInName.ReplaceAllString(t.Name(), "_")}
 	s.endRunIfStuck()
-	killLeftovers(t)
+	if left := leftovers(t, "before"); left != "" {
+		s.endRunOnSpoiledMachine(left, lastScenarioOf == t.Name())
+	}
+	lastScenarioOf = t.Name()
 
 	s.home = filepath.Join(workDir, s.name)
 	os.RemoveAll(s.home)
@@ -287,7 +346,12 @@ func newScenarioIn(t *testing.T, elevated bool, kind dirKind) *scenario {
 		if t.Failed() {
 			s.reportFailure()
 		}
-		killLeftovers(t)
+		if left := leftovers(t, "after"); left != "" {
+			if !t.Failed() {
+				s.reportFailure()
+			}
+			s.endRunOnSpoiledMachine(left, true)
+		}
 		content.Close()
 		if !t.Failed() {
 			os.RemoveAll(s.home)
@@ -321,7 +385,8 @@ func placeFile(source, target string) error {
 	return err
 }
 
-func killLeftovers(t *testing.T) {
+// leftovers ends what a test may have left running, and names what cannot be ended.
+func leftovers(t *testing.T, moment string) string {
 	t.Helper()
 	deadline := time.Now().Add(scaled(20 * time.Second))
 	for {
@@ -329,7 +394,7 @@ func killLeftovers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		remaining := 0
+		var remaining []string
 		for _, process := range processes {
 			switch strings.ToLower(process.Name) {
 			case goSingExe, singBoxExe, "fakebox.exe", "consent.exe":
@@ -338,14 +403,14 @@ func killLeftovers(t *testing.T) {
 				} else {
 					admin.Kill(process.PID)
 				}
-				remaining++
+				remaining = append(remaining, fmt.Sprintf("%s (pid %d)", process.Name, process.PID))
 			}
 		}
-		if remaining == 0 {
-			return
+		if len(remaining) == 0 {
+			return pretendSpoiled(moment, t)
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("could not clear processes left by an earlier test")
+			return strings.Join(remaining, ", ")
 		}
 		time.Sleep(300 * time.Millisecond)
 	}

@@ -166,11 +166,21 @@ said, go-sing's standard error, the end of `sing-box.log`, and the processes tha
 were running. A screenshot of the moment is in `screens/`, named after the test.
 The test's folder is kept in the VM under `C:\e2e\work`.
 
-A test that has not ended after ten minutes is stuck. The test program then writes
-the stack of every goroutine to the log and ends the run, so the tests after it
-do not run. `run.sh` likewise ends a run when the VM has stopped, or has not
-answered for ten minutes, and saves the VM's screen as
-`screens/vm-does-not-answer.png`.
+A test that has not ended after ten minutes is stuck: the test program writes the
+stack of every goroutine to the log, counts the test as failed and ends with exit
+code 3. A test can also leave a process that nothing can end, which would fail
+every test after it: that test counts as failed too, and the test program ends
+with exit code 4. In both cases `run.sh` starts a fresh machine and runs the tests
+that have no result yet, so such a test costs only itself. The log and the
+summary then cover every part of the run, the summary says under `FRESH MACHINE`
+why each one was needed (`restarts.txt` in the results keeps that), and the run
+fails whatever its last part says. With `GOSING_VM_REUSE` the machine is not
+`run.sh`'s to restart, and the tests after that one do not run. To try the
+restart, `-e2e.spoil=after:<test>` or `-e2e.spoil=before:<test>` makes the test
+program act as if that test had left such a process.
+
+`run.sh` ends a run when the VM has stopped, or has not answered for ten minutes,
+and saves the VM's screen as `screens/vm-does-not-answer.png`.
 
 ## In GitHub Actions
 

@@ -93,28 +93,11 @@ agent_pid=$!
 scale="${GOSING_E2E_SCALE:-1}"
 [ "$QEMU_ACCEL" = tcg ] && [ -z "${GOSING_E2E_SCALE:-}" ] && scale=10
 
-{
-    printf '%s ' -test.v -test.timeout=180m \
-        '-e2e.log=C:\e2e\results\test.log' "-e2e.host=http://10.0.2.2:$agent_port" "-e2e.scale=$scale"
-    printf '%s ' "$@"
-    echo
-} > "$stage/arguments.txt"
 cp "$VM_LIB_DIR/start-tests.ps1" "$stage/"
-
-log "copying the programs into the VM"
-vm_ssh 'Stop-ScheduledTask -TaskName gosing-e2e -ErrorAction SilentlyContinue
-        Get-Process e2e.test, go-sing, sing-box, fakebox -ErrorAction SilentlyContinue | Stop-Process -Force
-        Start-Sleep -Seconds 1
-        Remove-Item C:\e2e\bin, C:\e2e\work, C:\e2e\results -Recurse -Force -ErrorAction SilentlyContinue
-        New-Item -ItemType Directory -Force C:\e2e\bin, C:\e2e\work, C:\e2e\results | Out-Null'
-vm_scp_to "$stage"/* 'C:/e2e/bin/'
-
-log "running the tests (log: $results/test.log)"
-vm_ssh 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\e2e\bin\start-tests.ps1'
-vm_ssh 'while (-not (Test-Path C:\e2e\results\test.log)) { Start-Sleep -Milliseconds 500 }
-        Get-Content C:\e2e\results\test.log -Wait -Encoding UTF8' 2>/dev/null \
-    | grep --line-buffered -E '^(=== RUN|--- |\s+--- |PASS|FAIL|ok|panic)' &
-tail_pid=$!
+: > "$stage/done.txt"
+: > "$results/test.log"
+: > "$results/test.json"
+rm -f "$results/restarts.txt"
 
 # A VM that has crashed or frozen must end the run, not hold it until somebody looks.
 silence_limit=600
@@ -124,43 +107,121 @@ progress() {
                       elseif (Get-Process e2e.test -ErrorAction SilentlyContinue) { "running" }
                       else { "died" }' 2>/dev/null | tr -d '\r' || true
 }
-status=""
-last_answer=$SECONDS
-while [ -z "$status" ]; do
-    sleep 5
-    answer="$(progress)"
-    case "$answer" in
-        running)
-            last_answer=$SECONDS
-            ;;
-        "")
-            vm_running || die "the VM stopped while the tests ran"
-            if [ $((SECONDS - last_answer)) -gt "$silence_limit" ]; then
-                curl -fsS -o /dev/null "http://127.0.0.1:$agent_port/screenshot?name=vm-does-not-answer" || true
-                die "the VM has not answered for $silence_limit seconds (its screen: $results/screens/vm-does-not-answer.png)"
-            fi
-            ;;
-        died)
-            # The program may have written its exit code and ended between the two looks above.
-            status="$(progress)"
-            if [ "$status" = running ]; then status=""; fi
-            ;;
-        *)
-            status="$answer"
-            ;;
+
+# run_part [flags for the test program]: runs the test program in the VM to its end,
+# adds what it wrote to the results, and sets $status to its exit code and
+# $stop_reason to what the log says about a run that stopped early.
+run_part() {
+    {
+        printf '%s ' -test.v -test.timeout=180m \
+            '-e2e.log=C:\e2e\results\test.log' "-e2e.host=http://10.0.2.2:$agent_port" "-e2e.scale=$scale"
+        if [ -s "$stage/done.txt" ]; then
+            printf '%s ' '-e2e.done=C:\e2e\bin\done.txt'
+        fi
+        printf '%s ' "$@"
+        echo
+    } > "$stage/arguments.txt"
+
+    log "copying the programs into the VM"
+    vm_ssh 'Stop-ScheduledTask -TaskName gosing-e2e -ErrorAction SilentlyContinue
+            Get-Process e2e.test, go-sing, sing-box, fakebox -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 1
+            Remove-Item C:\e2e\bin, C:\e2e\work, C:\e2e\results -Recurse -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force C:\e2e\bin, C:\e2e\work, C:\e2e\results | Out-Null'
+    vm_scp_to "$stage"/* 'C:/e2e/bin/'
+
+    log "running the tests (log: $results/test.log)"
+    vm_ssh 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\e2e\bin\start-tests.ps1'
+    vm_ssh 'while (-not (Test-Path C:\e2e\results\test.log)) { Start-Sleep -Milliseconds 500 }
+            Get-Content C:\e2e\results\test.log -Wait -Encoding UTF8' 2>/dev/null \
+        | grep --line-buffered -E '^(=== RUN|--- |\s+--- |PASS|FAIL|ok|panic)' &
+    tail_pid=$!
+
+    status=""
+    local answer last_answer=$SECONDS
+    while [ -z "$status" ]; do
+        sleep 5
+        answer="$(progress)"
+        case "$answer" in
+            running)
+                last_answer=$SECONDS
+                ;;
+            "")
+                vm_running || die "the VM stopped while the tests ran"
+                if [ $((SECONDS - last_answer)) -gt "$silence_limit" ]; then
+                    curl -fsS -o /dev/null "http://127.0.0.1:$agent_port/screenshot?name=vm-does-not-answer" || true
+                    die "the VM has not answered for $silence_limit seconds (its screen: $results/screens/vm-does-not-answer.png)"
+                fi
+                ;;
+            died)
+                # The program may have written its exit code and ended between the two looks above.
+                status="$(progress)"
+                if [ "$status" = running ]; then status=""; fi
+                ;;
+            *)
+                status="$answer"
+                ;;
+        esac
+    done
+    kill "$tail_pid" 2>/dev/null || true
+    tail_pid=""
+
+    rm -f "$results/part.log"
+    vm_scp_from 'C:/e2e/results/test.log' "$results/part.log" || true
+    if vm_ssh 'Test-Path C:\e2e\dumps\*.dmp' 2>/dev/null | grep -q True; then
+        vm_scp_from 'C:/e2e/dumps' "$results/" || true
+    fi
+    stop_reason=""
+    if [ -f "$results/part.log" ]; then
+        stop_reason="$(grep -F 'so the run stops' "$results/part.log" | tail -1 \
+            | sed -e 's/^ *//' -e 's/^FAIL: //' -e 's/; the stacks of all goroutines follow$//' | tr -d '\r' || true)"
+        cat "$results/part.log" >> "$results/test.log"
+        (cd "$REPO_DIR" && go tool test2json -t < "$results/part.log" >> "$results/test.json") || true
+        rm -f "$results/part.log"
+    fi
+    if [ "$status" = died ]; then
+        die "the test program stopped without finishing (log: $results/test.log)"
+    fi
+}
+
+# A test that hangs, or that leaves a process nothing can end, costs only itself:
+# the tests without a result yet run in a fresh machine.
+max_restarts=20
+restarts=0
+while :; do
+    run_part "$@"
+    case "$status" in
+        3) stop_reason="${stop_reason:-a test did not end}" ;;
+        4) stop_reason="${stop_reason:-a process that a test left cannot be ended}" ;;
+        *) break ;;
     esac
+    log "$stop_reason"
+    if [ -z "$started_vm" ] || [ -n "${GOSING_VM_REUSE:-}" ]; then
+        log "the tests after it were not run: with GOSING_VM_REUSE the VM is not this run's to restart"
+        break
+    fi
+    had="$(wc -l < "$stage/done.txt")"
+    python3 "$VM_LIB_DIR/summary.py" --done "$results/test.json" > "$stage/done.txt"
+    if [ "$(wc -l < "$stage/done.txt")" -le "$had" ]; then
+        log "the tests after it were not run: no test got a result since the machine was started"
+        break
+    fi
+    if [ "$restarts" -ge "$max_restarts" ]; then
+        log "the tests after it were not run: $max_restarts fresh machines were not enough"
+        break
+    fi
+    restarts=$((restarts + 1))
+    echo "$stop_reason" >> "$results/restarts.txt"
+    echo "[vm] the run goes on in a fresh machine with the tests that have no result yet" >> "$results/test.log"
+    log "going on in a fresh machine with the tests that have no result yet (restart $restarts)"
+    "$VM_LIB_DIR/vm.sh" "$TARGET" kill
+    "$VM_LIB_DIR/vm.sh" "$TARGET" up
 done
-kill "$tail_pid" 2>/dev/null || true
-tail_pid=""
 
-vm_scp_from 'C:/e2e/results/test.log' "$results/test.log" || true
-if vm_ssh 'Test-Path C:\e2e\dumps\*.dmp' 2>/dev/null | grep -q True; then
-    vm_scp_from 'C:/e2e/dumps' "$results/" || true
-fi
-
-[ "$status" = died ] && die "the test program stopped without finishing (log: $results/test.log)"
-[ "$status" = 3 ] && log "a test did not end, so the tests after it were not run; the log has every goroutine's stack"
-(cd "$REPO_DIR" && go tool test2json -t < "$results/test.log" > "$results/test.json") || true
 python3 "$VM_LIB_DIR/summary.py" "$results/test.json" || true
 log "results: $results"
+if [ "$restarts" -gt 0 ]; then
+    log "the run needed $restarts fresh machine(s), so it fails whatever the last part says"
+    if [ "$status" = 0 ]; then status=1; fi
+fi
 exit "$status"
