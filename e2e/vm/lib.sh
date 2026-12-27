@@ -169,6 +169,18 @@ vm_ssh() {
     ssh $(vm_ssh_opts) -p "$SSH_PORT" "$VM_USER@127.0.0.1" "$@"
 }
 
+# vm_ssh_within <seconds> <command> is for a question that must not wait on a VM that has stopped answering.
+vm_ssh_within() {
+    local limit="$1"
+    shift
+    # shellcheck disable=SC2046
+    python3 -c 'import subprocess, sys
+try:
+    sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)' "$limit" ssh $(vm_ssh_opts) -p "$SSH_PORT" "$VM_USER@127.0.0.1" "$@"
+}
+
 vm_scp_to() {
     local dest="${*: -1}"
     local count=$(($# - 1))

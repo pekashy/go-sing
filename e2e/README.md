@@ -166,6 +166,12 @@ said, go-sing's standard error, the end of `sing-box.log`, and the processes tha
 were running. A screenshot of the moment is in `screens/`, named after the test.
 The test's folder is kept in the VM under `C:\e2e\work`.
 
+A test that has not ended after ten minutes is stuck. The test program then writes
+the stack of every goroutine to the log and ends the run, so the tests after it
+do not run. `run.sh` likewise ends a run when the VM has stopped, or has not
+answered for ten minutes, and saves the VM's screen as
+`screens/vm-does-not-answer.png`.
+
 ## In GitHub Actions
 
 `.github/workflows/e2e.yml` runs the same tests in KVM machines on a Linux runner,

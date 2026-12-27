@@ -116,11 +116,39 @@ vm_ssh 'while (-not (Test-Path C:\e2e\results\test.log)) { Start-Sleep -Millisec
     | grep --line-buffered -E '^(=== RUN|--- |\s+--- |PASS|FAIL|ok|panic)' &
 tail_pid=$!
 
+# A VM that has crashed or frozen must end the run, not hold it until somebody looks.
+silence_limit=600
+[ "$QEMU_ACCEL" = tcg ] && silence_limit=1800
+progress() {
+    vm_ssh_within 90 'if (Test-Path C:\e2e\results\test.log.exit) { Get-Content C:\e2e\results\test.log.exit }
+                      elseif (Get-Process e2e.test -ErrorAction SilentlyContinue) { "running" }
+                      else { "died" }' 2>/dev/null | tr -d '\r' || true
+}
 status=""
+last_answer=$SECONDS
 while [ -z "$status" ]; do
     sleep 5
-    status="$(vm_ssh 'if (Test-Path C:\e2e\results\test.log.exit) { Get-Content C:\e2e\results\test.log.exit }
-                      elseif (-not (Get-Process e2e.test -ErrorAction SilentlyContinue)) { "died" }' 2>/dev/null | tr -d '\r' || true)"
+    answer="$(progress)"
+    case "$answer" in
+        running)
+            last_answer=$SECONDS
+            ;;
+        "")
+            vm_running || die "the VM stopped while the tests ran"
+            if [ $((SECONDS - last_answer)) -gt "$silence_limit" ]; then
+                curl -fsS -o /dev/null "http://127.0.0.1:$agent_port/screenshot?name=vm-does-not-answer" || true
+                die "the VM has not answered for $silence_limit seconds (its screen: $results/screens/vm-does-not-answer.png)"
+            fi
+            ;;
+        died)
+            # The program may have written its exit code and ended between the two looks above.
+            status="$(progress)"
+            if [ "$status" = running ]; then status=""; fi
+            ;;
+        *)
+            status="$answer"
+            ;;
+    esac
 done
 kill "$tail_pid" 2>/dev/null || true
 tail_pid=""
@@ -131,6 +159,7 @@ if vm_ssh 'Test-Path C:\e2e\dumps\*.dmp' 2>/dev/null | grep -q True; then
 fi
 
 [ "$status" = died ] && die "the test program stopped without finishing (log: $results/test.log)"
+[ "$status" = 3 ] && log "a test did not end, so the tests after it were not run; the log has every goroutine's stack"
 (cd "$REPO_DIR" && go tool test2json -t < "$results/test.log" > "$results/test.json") || true
 python3 "$VM_LIB_DIR/summary.py" "$results/test.json" || true
 log "results: $results"

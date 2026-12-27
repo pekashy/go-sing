@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"runtime/pprof"
 	"strings"
 	"testing"
 	"time"
@@ -74,9 +75,7 @@ func runTests(m *testing.M) (code int) {
 		defer output.Close()
 		os.Stdout, os.Stderr = output, output
 		debug.SetCrashOutput(output, debug.CrashOptions{})
-		defer func() {
-			os.WriteFile(*flagLog+".exit", []byte(fmt.Sprint(code)), 0644)
-		}()
+		defer func() { recordExit(code) }()
 	}
 
 	if err := prepare(); err != nil {
@@ -85,6 +84,34 @@ func runTests(m *testing.M) (code int) {
 	}
 	defer admin.(*remoteSys).stop()
 	return m.Run()
+}
+
+func recordExit(code int) {
+	if *flagLog != "" {
+		os.WriteFile(*flagLog+".exit", []byte(fmt.Sprint(code)), 0644)
+	}
+}
+
+// testLimit is several times what the slowest test takes; one that runs longer is stuck.
+const testLimit = 10 * time.Minute
+
+// exitStuck is the exit code of a run that a stuck test cut short.
+const exitStuck = 3
+
+// endRunIfStuck keeps one test that never returns from holding up the run for hours.
+func (s *scenario) endRunIfStuck() {
+	started := time.Now()
+	stuck := time.AfterFunc(scaled(testLimit), func() {
+		fmt.Printf("--- FAIL: %s (%.2fs)\n", s.t.Name(), time.Since(started).Seconds())
+		fmt.Printf("FAIL: %s did not end within %v, so the run stops here; the stacks of all goroutines follow\n", s.t.Name(), scaled(testLimit))
+		pprof.Lookup("goroutine").WriteTo(os.Stdout, 2)
+		// Without the closing line that a finished run prints, test2json drops the failure above.
+		fmt.Println("FAIL")
+		host.screenshot(s.name + "__stuck")
+		recordExit(exitStuck)
+		os.Exit(exitStuck)
+	})
+	s.t.Cleanup(func() { stuck.Stop() })
 }
 
 func prepare() error {
@@ -223,6 +250,7 @@ func newScenario(t *testing.T, elevated bool) *scenario {
 func newScenarioIn(t *testing.T, elevated bool, kind dirKind) *scenario {
 	t.Helper()
 	s := &scenario{t: t, admin: elevated, name: unsafeInName.ReplaceAllString(t.Name(), "_")}
+	s.endRunIfStuck()
 	killLeftovers(t)
 
 	s.home = filepath.Join(workDir, s.name)
