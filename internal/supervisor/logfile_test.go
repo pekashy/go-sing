@@ -142,3 +142,88 @@ func TestOutboxWakesTheOneWhoWaits(t *testing.T) {
 		t.Fatal("a line that was added did not wake the reader")
 	}
 }
+
+func TestOutboxWakesTheOneWhoWaitsWhenItCloses(t *testing.T) {
+	lines := newOutbox()
+	over := make(chan bool)
+	go func() {
+		_, _, more := lines.take()
+		over <- more
+	}()
+	time.Sleep(20 * time.Millisecond)
+	lines.close()
+	select {
+	case more := <-over:
+		if more {
+			t.Errorf("a closed outbox promises more lines")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the close did not wake the reader")
+	}
+}
+
+func TestLogsOfOneSecondAreAllKept(t *testing.T) {
+	defer func(clock func() time.Time) { now = clock }(now)
+	now = func() time.Time { return time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC) }
+	path := filepath.Join(t.TempDir(), "sing-box.log")
+
+	for _, session := range []string{"first", "second", "third", "fourth"} {
+		log, err := openLogFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		log.WriteLine("the " + session + " session")
+		log.Close()
+	}
+
+	kept := map[string]string{}
+	for _, name := range logNames(t, filepath.Dir(path)) {
+		content, _ := os.ReadFile(filepath.Join(filepath.Dir(path), name))
+		kept[name] = string(content)
+	}
+	want := map[string]string{
+		"sing-box.log":                   "the fourth session\n",
+		"sing-box.log.20260304_050607":   "the first session\n",
+		"sing-box.log.20260304_050607_2": "the second session\n",
+		"sing-box.log.20260304_050607_3": "the third session\n",
+	}
+	if fmt.Sprint(kept) != fmt.Sprint(want) {
+		t.Errorf("the log folder holds %q, want %q", kept, want)
+	}
+}
+
+func TestLogFileThatGrowsLargeIsStartedAnew(t *testing.T) {
+	defer func(size int64) { maxLogSize = size }(maxLogSize)
+	maxLogSize = 1000
+	path := filepath.Join(t.TempDir(), "sing-box.log")
+	log, err := openLogFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+
+	line := strings.Repeat("x", 99)
+	for i := 0; i < 25; i++ {
+		log.WriteLine(line)
+	}
+	log.Flush()
+
+	names := logNames(t, filepath.Dir(path))
+	if len(names) < 2 {
+		t.Fatalf("2500 bytes went into a log that is limited to 1000, and the folder holds only %v", names)
+	}
+	total := 0
+	for _, name := range names {
+		info, err := os.Stat(filepath.Join(filepath.Dir(path), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() > maxLogSize+100 {
+			t.Errorf("%s has %d bytes, more than the limit and a line", name, info.Size())
+		}
+		total += int(info.Size())
+	}
+	if total != 2500 {
+		t.Errorf("the logs hold %d bytes together, want all 2500", total)
+	}
+}

@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +99,46 @@ func TestQuitWhileThePromptIsOpen(t *testing.T) {
 				return len(s.singBoxes()) == 0, "a sing-box process runs"
 			})
 			s.assertNoGoSingLeft()
+		})
+	}
+}
+
+// TestStopWhileThePromptIsOpen answers the prompt only after Stop was pressed:
+// when go-sing is not in front, Windows shows the prompt as a button on the
+// taskbar, and the window can be used meanwhile.
+func TestStopWhileThePromptIsOpen(t *testing.T) {
+	for _, answer := range []struct{ name, key string }{
+		{"and accepted afterwards", "alt-y"},
+		{"and declined afterwards", "esc"},
+	} {
+		t.Run(answer.name, func(t *testing.T) {
+			s := newScenario(t, false)
+			app := s.installed(fakeConfig("uac-stop", nil))
+			s.withElevationPrompt()
+
+			app.mustPress("start")
+			s.eventually("Windows should ask whether to elevate", 20*time.Second, func() (bool, string) {
+				return promptShown(t), "no prompt appeared"
+			})
+			app.mustPress("stop")
+			app.waitStopped()
+			s.answerPrompt(answer.key)
+
+			s.throughout("no sing-box should run once Stop was pressed", 6*time.Second, func() (bool, string) {
+				return len(s.singBoxes()) == 0, "a sing-box process runs"
+			})
+			s.eventually("only the go-sing with the window should be left", 15*time.Second, func() (bool, string) {
+				left := processesNamed(t, goSingExe)
+				return len(left) == 1, fmt.Sprintf("%d go-sing processes run", len(left))
+			})
+			if state := app.waitStopped(); strings.Contains(strings.ToLower(state.Logs), "error") {
+				t.Errorf("a start that the user took back is logged as a failure:\n%s", indent(lastLines(state.Logs, 8)))
+			}
+
+			app.mustPress("start")
+			s.answerPrompt("alt-y")
+			s.waitSingBoxRunning()
+			app.waitRunning()
 		})
 	}
 }

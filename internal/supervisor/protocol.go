@@ -13,6 +13,7 @@ const Command = "supervise"
 // The two copies talk over a loopback TCP connection, one message a line: a word, a space, the rest.
 const (
 	MsgHello   = "hello"   // supervisor to go-sing: the token it was started with
+	MsgWelcome = "welcome" // go-sing to supervisor: start sing-box
 	MsgStarted = "started" // sing-box's process id
 	MsgLog     = "log"     // one line of sing-box's output
 	MsgExited  = "exited"  // sing-box's exit code

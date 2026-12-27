@@ -5,9 +5,11 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go-sing/config"
 	"go-sing/internal/elevation"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -423,6 +425,93 @@ func TestStrayOfAnEarlierRunIsEnded(t *testing.T) {
 	session.Stop()
 	await(t, session, MsgExited)
 	eventually(t, "sing-box should be gone", func() bool { return !alive(pid) })
+}
+
+// A go-sing that has stopped waiting, as after Quit while Windows still asks, must not get a sing-box that nothing watches.
+func TestSingBoxIsNotStartedBeforeGoSingAnswers(t *testing.T) {
+	s := newStage(t, act{Behaviour: "chatty", Lines: 1})
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	supervisor := exec.Command(s.exe, Command, listener.Addr().String(), "the-token")
+	supervisor.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	if err := supervisor.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() {
+		supervisor.Wait()
+		close(ended)
+	}()
+	t.Cleanup(func() {
+		supervisor.Process.Kill()
+		<-ended
+	})
+
+	conn, err := acceptSupervisor(listener.(*net.TCPListener), "the-token", usualTimeouts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Second)
+	conn.Close()
+	select {
+	case <-ended:
+	case <-time.After(patience):
+		t.Fatalf("the supervisor still runs although go-sing hung up on it")
+	}
+	if code := supervisor.ProcessState.ExitCode(); code != 2 {
+		t.Errorf("the supervisor that was not welcomed exited with code %d, want 2", code)
+	}
+	if s.noted(chatterNote) {
+		t.Errorf("sing-box was started for a go-sing that had not answered")
+	}
+}
+
+func TestLaunchGivesUpWhileWindowsStillAsks(t *testing.T) {
+	asked, answered := make(chan struct{}), make(chan struct{})
+	usual := startSupervisor
+	startSupervisor = func(exe, address, token string) (<-chan struct{}, error) {
+		close(asked)
+		<-answered
+		return nil, elevation.ErrCancelled
+	}
+	defer func() {
+		close(answered)
+		startSupervisor = usual
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		_, err := launch(ctx, "go-sing.exe")
+		result <- err
+	}()
+	<-asked
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("launch returned %v, want the context's error", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("launch still waits for the answer to Windows' prompt after it was told to give up")
+	}
+}
+
+func TestSingBoxThatEndsByItselfIsNotSaidToBeEnded(t *testing.T) {
+	// The request to stop has to arrive just after sing-box has gone, which does not happen every time.
+	for round := 0; round < 12; round++ {
+		s := newStage(t, act{Behaviour: "failing", ExitCode: 1})
+		session := s.launch()
+		awaitLine(t, session, "start service: no luck")
+		session.Stop()
+		_, lines := await(t, session, MsgExited)
+		if last := strings.Join(lines, "\n"); strings.Contains(last, "was ended") {
+			t.Fatalf("round %d: the log says that a sing-box that had ended by itself was ended by force: %q", round, lines)
+		}
+	}
 }
 
 func TestSupervisorTalksOnlyToThisMachine(t *testing.T) {

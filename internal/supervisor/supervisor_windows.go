@@ -19,8 +19,7 @@ import (
 // gracePeriod is how long sing-box gets to shut down by itself.
 const gracePeriod = 5 * time.Second
 
-// Main is the supervisor, given the address go-sing listens on and the token that
-// tells go-sing who is calling; it returns the process's exit code.
+// Main takes the address that go-sing listens on and the token that tells go-sing who is calling, and returns the exit code.
 func Main(args []string) int {
 	if len(args) != 2 {
 		return 2
@@ -34,8 +33,8 @@ func Main(args []string) int {
 	// The interrupt that is meant for sing-box must not end this process as well.
 	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
 
-	app := &link{conn: conn, writer: bufio.NewWriter(conn)}
-	if app.send(MsgHello, args[1]) != nil {
+	app := &link{conn: conn, reader: bufio.NewReader(conn), writer: bufio.NewWriter(conn)}
+	if app.send(MsgHello, args[1]) != nil || !awaitWelcome(conn, app.reader, usualTimeouts.welcome) {
 		return 2
 	}
 	return supervise(app)
@@ -56,6 +55,7 @@ func dialApp(address string) (net.Conn, error) {
 
 type link struct {
 	conn   net.Conn
+	reader *bufio.Reader
 	mu     sync.Mutex
 	writer *bufio.Writer
 }
@@ -92,9 +92,8 @@ func (l *link) stopRequested() <-chan struct{} {
 	stop := make(chan struct{})
 	go func() {
 		defer close(stop)
-		reader := bufio.NewReader(l.conn)
 		for {
-			line, err := reader.ReadString('\n')
+			line, err := l.reader.ReadString('\n')
 			if err != nil {
 				return
 			}
@@ -137,6 +136,11 @@ func supervise(app *link) int {
 		return 1
 	}
 	app.send(MsgStarted, strconv.Itoa(sing.pid))
+	if sing.untied != nil {
+		note := fmt.Sprintf("[Windows did not tie sing-box to go-sing (%v): if go-sing is ended by force, sing-box may stay]", sing.untied)
+		logs.WriteLine(note)
+		app.send(MsgLog, note)
+	}
 
 	lines := newOutbox()
 	copied, forwarded := make(chan struct{}), make(chan struct{})
@@ -158,8 +162,13 @@ func supervise(app *link) int {
 	case <-sing.exited:
 	case <-stop:
 		if err := sing.interrupt(); err != nil {
-			note(fmt.Sprintf("[sing-box could not be asked to shut down (%v) and was ended]", err))
-			sing.kill()
+			select {
+			// A sing-box that is ending by itself just now cannot be asked either.
+			case <-sing.exited:
+			case <-time.After(time.Second):
+				note(fmt.Sprintf("[sing-box could not be asked to shut down (%v) and was ended]", err))
+				sing.kill()
+			}
 		}
 		select {
 		case <-sing.exited:

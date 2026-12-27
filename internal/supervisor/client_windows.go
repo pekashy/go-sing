@@ -6,12 +6,9 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"go-sing/internal/elevation"
-	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -22,12 +19,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const (
-	// reportTimeout is how long a supervisor that was started gets to report in.
-	reportTimeout = 30 * time.Second
-	helloTimeout  = 10 * time.Second
-)
-
 // Session is one run of sing-box under a supervisor, seen from go-sing.
 type Session struct {
 	conn      net.Conn
@@ -36,8 +27,7 @@ type Session struct {
 	closeOnce sync.Once
 }
 
-// Launch starts a supervisor and waits until it has reported in, which for a
-// go-sing without administrator rights lasts as long as the user takes to answer Windows' prompt.
+// Launch returns once the supervisor has reported in, which for a go-sing without administrator rights is when the user has answered Windows' prompt.
 func Launch(ctx context.Context) (*Session, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -61,9 +51,25 @@ func launch(ctx context.Context, exe string) (*Session, error) {
 	}
 	token := hex.EncodeToString(secret)
 
-	gone, err := startSupervisor(exe, listener.Addr().String(), token)
-	if err != nil {
-		return nil, err
+	type start struct {
+		gone <-chan struct{}
+		err  error
+	}
+	starting := make(chan start, 1)
+	go func() {
+		gone, err := startSupervisor(exe, listener.Addr().String(), token)
+		starting <- start{gone, err}
+	}()
+	var gone <-chan struct{}
+	select {
+	case started := <-starting:
+		if started.err != nil {
+			return nil, started.err
+		}
+		gone = started.gone
+	case <-ctx.Done():
+		// Windows' prompt may stay open; a supervisor that it lets through later finds nobody listening and ends.
+		return nil, ctx.Err()
 	}
 
 	type accepted struct {
@@ -72,12 +78,11 @@ func launch(ctx context.Context, exe string) (*Session, error) {
 	}
 	arrival := make(chan accepted, 1)
 	go func() {
-		conn, err := acceptSupervisor(listener, token)
+		conn, err := acceptSupervisor(listener.(*net.TCPListener), token, usualTimeouts)
 		arrival <- accepted{conn, err}
 	}()
 
-	// A supervisor that reports in after this function has given up would run
-	// sing-box with nobody to stop it; closing its connection makes it stop.
+	// A supervisor that reports in too late is not welcomed, so it starts no sing-box.
 	turnAway := func() {
 		go func() {
 			if late := <-arrival; late.conn != nil {
@@ -90,6 +95,10 @@ func launch(ctx context.Context, exe string) (*Session, error) {
 		if result.err != nil {
 			return nil, result.err
 		}
+		if err := welcome(result.conn); err != nil {
+			result.conn.Close()
+			return nil, err
+		}
 		session := &Session{conn: result.conn, events: make(chan Event, 256), closed: make(chan struct{})}
 		go session.read()
 		return session, nil
@@ -99,14 +108,8 @@ func launch(ctx context.Context, exe string) (*Session, error) {
 	case result := <-arrival:
 		return take(result)
 	case <-gone:
-		// One that reported in and ended right away has left its reason in the connection.
-		select {
-		case result := <-arrival:
-			return take(result)
-		case <-time.After(2 * time.Second):
-			turnAway()
-			return nil, errors.New("the process that should run sing-box ended at once")
-		}
+		turnAway()
+		return nil, errors.New("the process that should run sing-box ended at once")
 	case <-ctx.Done():
 		turnAway()
 		return nil, ctx.Err()
@@ -114,7 +117,7 @@ func launch(ctx context.Context, exe string) (*Session, error) {
 }
 
 // startSupervisor returns a channel that is closed when the supervisor's process ends.
-func startSupervisor(exe, address, token string) (<-chan struct{}, error) {
+var startSupervisor = func(exe, address, token string) (<-chan struct{}, error) {
 	gone := make(chan struct{})
 	if elevation.IsElevated() {
 		cmd := exec.Command(exe, Command, address, token)
@@ -139,44 +142,6 @@ func startSupervisor(exe, address, token string) (<-chan struct{}, error) {
 		close(gone)
 	}()
 	return gone, nil
-}
-
-// acceptSupervisor waits for the connection that knows the token; anything else
-// that finds the port is turned away.
-func acceptSupervisor(listener net.Listener, token string) (net.Conn, error) {
-	deadline := time.Now().Add(reportTimeout)
-	listener.(*net.TCPListener).SetDeadline(deadline)
-	for {
-		conn, err := listener.Accept()
-		if err != nil {
-			return nil, fmt.Errorf("the process that should run sing-box did not report in: %w", err)
-		}
-		conn.SetReadDeadline(time.Now().Add(helloTimeout))
-		line, err := readHello(conn)
-		kind, payload := Decode(line)
-		if err == nil && kind == MsgHello && subtle.ConstantTimeCompare([]byte(payload), []byte(token)) == 1 {
-			conn.SetReadDeadline(time.Time{})
-			return conn, nil
-		}
-		conn.Close()
-	}
-}
-
-// readHello reads the first line byte by byte: a buffered reader would take
-// part of what follows the line away from the session's reader.
-func readHello(conn net.Conn) (string, error) {
-	var line []byte
-	next := make([]byte, 1)
-	for len(line) < 128 {
-		if _, err := io.ReadFull(conn, next); err != nil {
-			return "", err
-		}
-		if next[0] == '\n' {
-			return string(line), nil
-		}
-		line = append(line, next[0])
-	}
-	return "", errors.New("the first line is too long")
 }
 
 func (s *Session) read() {

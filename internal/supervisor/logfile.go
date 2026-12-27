@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -10,9 +11,11 @@ import (
 	"time"
 )
 
-const (
-	maxLogSize = 10 << 20
-	keptLogs   = 5
+const keptLogs = 5
+
+var (
+	maxLogSize int64 = 10 << 20
+	now              = time.Now
 )
 
 // logFile is logs\sing-box.log, started anew for every VPN session and when it
@@ -41,7 +44,7 @@ func (l *logFile) startAnew() error {
 		l.file = nil
 	}
 	if info, err := os.Stat(l.path); err == nil && info.Size() > 0 {
-		os.Rename(l.path, l.path+"."+time.Now().Format("20060102_150405"))
+		os.Rename(l.path, l.archiveName())
 	}
 	l.dropOldest()
 
@@ -52,6 +55,19 @@ func (l *logFile) startAnew() error {
 	}
 	l.file, l.writer, l.size = file, bufio.NewWriter(file), 0
 	return nil
+}
+
+// archiveName avoids the name of an earlier log of the same second, which the rename would replace.
+func (l *logFile) archiveName() string {
+	stamped := l.path + "." + now().Format("20060102_150405")
+	name := stamped
+	for n := 2; n < 1000; n++ {
+		if _, err := os.Stat(name); err != nil {
+			break
+		}
+		name = fmt.Sprintf("%s_%d", stamped, n)
+	}
+	return name
 }
 
 func (l *logFile) dropOldest() {
