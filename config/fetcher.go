@@ -226,11 +226,18 @@ func (f *Fetcher) fetchJSON(url string, target interface{}) error {
 
 func (f *Fetcher) FetchDeliveryConfig() (*DeliveryConfig, error) {
 	var deliveryConfig DeliveryConfig
-	err := f.fetchJSON(DeliveryConfigURL, &deliveryConfig)
+	err := f.fetchJSON(deliveryConfigURL(), &deliveryConfig)
 	if err != nil {
 		return nil, err
 	}
 	return &deliveryConfig, nil
+}
+
+func deliveryConfigURL() string {
+	if url := os.Getenv(DeliveryConfigURLEnv); url != "" {
+		return url
+	}
+	return DeliveryConfigURL
 }
 
 func (f *Fetcher) CheckSingBoxVersionMismatch(deliveryConfig *DeliveryConfig) (bool, error) {

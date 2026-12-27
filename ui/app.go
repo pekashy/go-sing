@@ -117,6 +117,7 @@ func (a *App) setupUI() {
 		a.logsText.ParseMarkdown("```\n" + a.logBuffer + "\n```")
 	}
 
+	a.startAutomation()
 }
 
 func (a *App) createComponents() {
