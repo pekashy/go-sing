@@ -65,8 +65,15 @@ func (a *App) startAutomation() {
 }
 
 func (a *App) automationState(w http.ResponseWriter, _ *http.Request) {
+	if a.closing.Load() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	var state automationState
 	fyne.DoAndWait(func() {
+		if a.hidden {
+			a.drawLogs()
+		}
 		scale := a.window.Canvas().Scale()
 		for _, button := range a.automationButtons() {
 			position := fyne.CurrentApp().Driver().AbsolutePositionForObject(button)

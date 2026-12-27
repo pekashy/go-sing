@@ -159,6 +159,39 @@ func TestSingBoxThatWillNotGoIsEnded(t *testing.T) {
 	})
 }
 
+// TestEndingTheSupervisorEndsTheVPN is about the second go-sing.exe that Task
+// Manager shows while the VPN is up, which is the process that runs sing-box.
+func TestEndingTheSupervisorEndsTheVPN(t *testing.T) {
+	modes(t, func(t *testing.T, elevated bool) {
+		s := newScenario(t, elevated)
+		app := s.installed(fakeConfig("supervisor-ended", nil))
+		app.mustPress("start")
+		s.waitSingBoxRunning()
+		app.waitRunning()
+
+		var supervisors []Process
+		for _, process := range processesNamed(t, goSingExe) {
+			if process.PID != app.PID {
+				supervisors = append(supervisors, process)
+			}
+		}
+		if len(supervisors) != 1 {
+			t.Fatalf("%d go-sing processes run beside the one with the window, want the one that runs sing-box", len(supervisors))
+		}
+		if err := admin.Kill(supervisors[0].PID); err != nil {
+			t.Fatal(err)
+		}
+
+		s.waitNoSingBox("sing-box should not outlive the process that runs it")
+		app.waitStopped()
+		app.waitForLog("VPN connection lost", 10*time.Second)
+
+		app.mustPress("start")
+		s.waitSingBoxRunning()
+		app.waitRunning()
+	})
+}
+
 func TestStartAndStopFromTheTray(t *testing.T) {
 	modes(t, func(t *testing.T, elevated bool) {
 		s := newScenario(t, elevated)

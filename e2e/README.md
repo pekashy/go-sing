@@ -111,8 +111,9 @@ What the two scripts set up:
    config, the one with the sing-box release, and the subscription page.
 
 Most tests exist twice, as `…/user` and `…/admin`. In `user` go-sing is started
-normally and has to ask Windows to elevate sing-box; in `admin` go-sing itself runs
-as administrator and starts sing-box directly.
+normally and has to ask Windows for administrator rights for the process that
+runs sing-box; in `admin` go-sing itself runs as administrator and needs no
+prompt.
 
 ### How the tests see and press things
 

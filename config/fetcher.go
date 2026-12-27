@@ -1,12 +1,16 @@
 package config
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -23,8 +27,15 @@ type DeliveryConfig struct {
 	InArchiveExecPath      string `json:"in_archive_exec_path"`
 }
 
+const (
+	maxConfigSize   = 16 << 20
+	maxDeliverySize = 1 << 20
+)
+
 type Fetcher struct {
 	client *http.Client
+	// mutex makes every change to app_config.json and config.json one step.
+	mutex sync.Mutex
 }
 
 func NewFetcher() *Fetcher {
@@ -35,200 +46,177 @@ func NewFetcher() *Fetcher {
 	}
 }
 
-func (f *Fetcher) FetchConfig(url string) (string, error) {
-	resp, err := f.client.Get(url)
+func (f *Fetcher) get(ctx context.Context, url string, limit int64) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return "", err
+		return nil, err
+	}
+	resp, err := f.client.Do(request)
+	if err != nil {
+		return nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-
-	config := string(body)
-
-	err = f.SaveConfig(config)
-	if err != nil {
-		return "", fmt.Errorf("failed to save config: %w", err)
+	if int64(len(body)) > limit {
+		return nil, fmt.Errorf("the answer is larger than %d MiB", limit>>20)
 	}
-
-	return config, nil
+	return body, nil
 }
 
-func (f *Fetcher) SaveConfig(config string) error {
-	execPath, err := os.Executable()
+// FetchConfig reports whether config.json changed; an answer that is not a
+// sing-box config is refused and changes nothing.
+func (f *Fetcher) FetchConfig(url string) (bool, error) {
+	body, err := f.get(context.Background(), url, maxConfigSize)
 	if err != nil {
-		return fmt.Errorf("failed to get executable path: %w", err)
+		return false, err
+	}
+	if err := checkSingBoxConfig(body); err != nil {
+		return false, err
 	}
 
-	appDir := filepath.Dir(execPath)
-	dataDir := filepath.Join(appDir, GoSingDataDir)
-	err = os.MkdirAll(dataDir, 0755)
-	if err != nil {
-		return fmt.Errorf("failed to create data directory: %w", err)
-	}
-	configPath := filepath.Join(dataDir, SingBoxConfigFile)
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
 
-	err = os.WriteFile(configPath, []byte(config), 0644)
+	configPath, err := f.GetConfigPath()
 	if err != nil {
-		return fmt.Errorf("failed to save config: %w", err)
+		return false, err
 	}
-
-	return nil
+	if current, err := os.ReadFile(configPath); err == nil && bytes.Equal(current, body) {
+		return false, nil
+	}
+	if err := writeFileAtomically(configPath, body); err != nil {
+		return false, fmt.Errorf("failed to save config: %w", err)
+	}
+	return true, nil
 }
 
-func (f *Fetcher) GetConfigPath() (string, error) {
+func dataDir() (string, error) {
 	execPath, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("failed to get executable path: %w", err)
 	}
 
-	appDir := filepath.Dir(execPath)
-	dataDir := filepath.Join(appDir, GoSingDataDir)
-	return filepath.Join(dataDir, SingBoxConfigFile), nil
+	dir := filepath.Join(filepath.Dir(execPath), GoSingDataDir)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return "", fmt.Errorf("failed to create data directory: %w", err)
+	}
+	return dir, nil
+}
+
+func (f *Fetcher) GetConfigPath() (string, error) {
+	dir, err := dataDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, SingBoxConfigFile), nil
 }
 
 func (f *Fetcher) LoadAppConfig() (*AppConfig, error) {
-	execPath, err := os.Executable()
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	return loadAppConfig()
+}
+
+func loadAppConfig() (*AppConfig, error) {
+	dir, err := dataDir()
 	if err != nil {
-		return nil, fmt.Errorf("failed to get executable path: %w", err)
+		return nil, err
 	}
 
-	appDir := filepath.Dir(execPath)
-	dataDir := filepath.Join(appDir, GoSingDataDir)
-	err = os.MkdirAll(dataDir, 0755)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create data directory: %w", err)
-	}
-	appConfigPath := filepath.Join(dataDir, appConfigFile)
-
-	data, err := os.ReadFile(appConfigPath)
+	data, err := os.ReadFile(filepath.Join(dir, appConfigFile))
 	if err != nil {
 		if os.IsNotExist(err) {
-			// Try to get default URL from delivery config
-			defaultURL := f.getDefaultSubscriptionURL()
-			return &AppConfig{
-				SubscriptionURL: defaultURL,
-			}, nil
+			return &AppConfig{}, nil
 		}
 		return nil, fmt.Errorf("failed to read app config: %w", err)
 	}
 
 	var appConfig AppConfig
-	err = json.Unmarshal(data, &appConfig)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse app config: %w", err)
+	// A file that a crash left empty or cut off counts as no settings; the next save repairs it.
+	if json.Unmarshal(data, &appConfig) != nil {
+		return &AppConfig{}, nil
 	}
-
-	if appConfig.SubscriptionURL == "" {
-		appConfig.SubscriptionURL = f.getDefaultSubscriptionURL()
-	}
-
 	return &appConfig, nil
 }
 
-func (f *Fetcher) SaveAppConfig(appConfig *AppConfig) error {
-	execPath, err := os.Executable()
+// changeAppConfig applies a change to the saved settings; change reports
+// whether it altered anything.
+func (f *Fetcher) changeAppConfig(change func(*AppConfig) bool) (bool, error) {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+
+	appConfig, err := loadAppConfig()
 	if err != nil {
-		return fmt.Errorf("failed to get executable path: %w", err)
+		return false, err
+	}
+	if !change(appConfig) {
+		return false, nil
 	}
 
-	appDir := filepath.Dir(execPath)
-	dataDir := filepath.Join(appDir, GoSingDataDir)
-	err = os.MkdirAll(dataDir, 0755)
+	dir, err := dataDir()
 	if err != nil {
-		return fmt.Errorf("failed to create data directory: %w", err)
+		return false, err
 	}
-	appConfigPath := filepath.Join(dataDir, appConfigFile)
-
 	data, err := json.MarshalIndent(appConfig, "", "  ")
 	if err != nil {
-		return fmt.Errorf("failed to marshal app config: %w", err)
+		return false, fmt.Errorf("failed to marshal app config: %w", err)
 	}
-
-	err = os.WriteFile(appConfigPath, data, 0644)
-	if err != nil {
-		return fmt.Errorf("failed to save app config: %w", err)
+	if err := writeFileAtomically(filepath.Join(dir, appConfigFile), data); err != nil {
+		return false, fmt.Errorf("failed to save app config: %w", err)
 	}
-
-	return nil
+	return true, nil
 }
 
-func (f *Fetcher) EnsureAppConfigExists() error {
-	execPath, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("failed to get executable path: %w", err)
-	}
+func (f *Fetcher) SetSubscriptionURL(url string) error {
+	_, err := f.changeAppConfig(func(appConfig *AppConfig) bool {
+		changed := appConfig.SubscriptionURL != url
+		appConfig.SubscriptionURL = url
+		return changed
+	})
+	return err
+}
 
-	appDir := filepath.Dir(execPath)
-	dataDir := filepath.Join(appDir, GoSingDataDir)
-	err = os.MkdirAll(dataDir, 0755)
-	if err != nil {
-		return fmt.Errorf("failed to create data directory: %w", err)
+// AdoptDefaultSubscriptionURL saves url as the subscription if none is saved,
+// and reports whether it did.
+func (f *Fetcher) AdoptDefaultSubscriptionURL(url string) (bool, error) {
+	if url == "" {
+		return false, nil
 	}
-	appConfigPath := filepath.Join(dataDir, appConfigFile)
-
-	_, err = os.ReadFile(appConfigPath)
-	if err != nil {
-		defaultURL := f.getDefaultSubscriptionURL()
-		if defaultURL != "" {
-			appConfig := &AppConfig{
-				SubscriptionURL: defaultURL,
-			}
-			return f.SaveAppConfig(appConfig)
+	return f.changeAppConfig(func(appConfig *AppConfig) bool {
+		if appConfig.SubscriptionURL != "" {
+			return false
 		}
-		return nil
-	}
-
-	return nil
+		appConfig.SubscriptionURL = url
+		return true
+	})
 }
 
-func (f *Fetcher) getDefaultSubscriptionURL() string {
-	// Try to fetch from delivery config first
-	deliveryConfig, err := f.FetchDeliveryConfig()
-	if err == nil && deliveryConfig.DefaultSubscriptionURL != "" {
-		return deliveryConfig.DefaultSubscriptionURL
-	}
-
-	// Fallback to hardcoded constant if delivery config fails
-	return ""
+func (f *Fetcher) UpdateSingBoxVersion(version string) error {
+	_, err := f.changeAppConfig(func(appConfig *AppConfig) bool {
+		changed := appConfig.CurrentSingBoxVersion != version
+		appConfig.CurrentSingBoxVersion = version
+		return changed
+	})
+	return err
 }
 
-func (f *Fetcher) fetchJSON(url string, target interface{}) error {
-	resp, err := f.client.Get(url)
-	if err != nil {
-		return fmt.Errorf("failed to fetch from %s: %w", url, err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return fmt.Errorf("failed to read response body: %w", err)
-	}
-
-	err = json.Unmarshal(body, target)
-	if err != nil {
-		return fmt.Errorf("failed to parse JSON: %w", err)
-	}
-
-	return nil
-}
-
-func (f *Fetcher) FetchDeliveryConfig() (*DeliveryConfig, error) {
-	var deliveryConfig DeliveryConfig
-	err := f.fetchJSON(deliveryConfigURL(), &deliveryConfig)
+func (f *Fetcher) FetchDeliveryConfig(ctx context.Context) (*DeliveryConfig, error) {
+	body, err := f.get(ctx, deliveryConfigURL(), maxDeliverySize)
 	if err != nil {
 		return nil, err
+	}
+
+	var deliveryConfig DeliveryConfig
+	if err := json.Unmarshal(body, &deliveryConfig); err != nil {
+		return nil, fmt.Errorf("failed to parse JSON: %w", err)
 	}
 	return &deliveryConfig, nil
 }
@@ -240,27 +228,102 @@ func deliveryConfigURL() string {
 	return DeliveryConfigURL
 }
 
-func (f *Fetcher) CheckSingBoxVersionMismatch(deliveryConfig *DeliveryConfig) (bool, error) {
-	appConfig, err := f.LoadAppConfig()
+// writeFileAtomically replaces a file in one step, so that a crash or a full
+// disk leaves either the old content or the new, never a part.
+func writeFileAtomically(path string, data []byte) error {
+	temporary := path + ".tmp"
+	file, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
 	if err != nil {
-		return true, fmt.Errorf("failed to load app config: %w", err)
+		return err
 	}
-
-	// If no version is stored, assume mismatch to trigger download
-	if appConfig.CurrentSingBoxVersion == "" {
-		return true, nil
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
 	}
-
-	// Compare stored version with delivery config version
-	return appConfig.CurrentSingBoxVersion != deliveryConfig.SingBoxVersion, nil
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = renameOver(temporary, path)
+	}
+	if err != nil {
+		os.Remove(temporary)
+	}
+	return err
 }
 
-func (f *Fetcher) UpdateSingBoxVersion(version string) error {
-	appConfig, err := f.LoadAppConfig()
-	if err != nil {
-		return fmt.Errorf("failed to load app config: %w", err)
+// renameOver retries for a moment: Windows refuses to replace a file that
+// another program, a virus scanner for one, has open just then.
+func renameOver(from, to string) error {
+	var err error
+	for attempt := 0; attempt < 10; attempt++ {
+		if err = os.Rename(from, to); err == nil {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
+	return err
+}
 
-	appConfig.CurrentSingBoxVersion = version
-	return f.SaveAppConfig(appConfig)
+var errNotAConfig = errors.New("the server's answer is not a sing-box config")
+
+var configSections = []string{"log", "dns", "ntp", "certificate", "endpoints", "inbounds", "outbounds", "route", "services", "experimental"}
+
+// checkSingBoxConfig tells a config from what a broken server or a Wi-Fi login
+// page sends in its place.
+func checkSingBoxConfig(data []byte) error {
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(asStrictJSON(data), &document); err != nil {
+		return fmt.Errorf("%w: %v", errNotAConfig, err)
+	}
+	for _, section := range configSections {
+		if _, present := document[section]; present {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: it has none of a config's sections", errNotAConfig)
+}
+
+// asStrictJSON drops what sing-box's config reader accepts beyond JSON: a byte
+// order mark, comments, and a comma before a closing bracket.
+func asStrictJSON(data []byte) []byte {
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+	strict := make([]byte, 0, len(data))
+	inString := false
+	for i := 0; i < len(data); i++ {
+		c := data[i]
+		switch {
+		case inString:
+			strict = append(strict, c)
+			if c == '\\' && i+1 < len(data) {
+				i++
+				strict = append(strict, data[i])
+			} else if c == '"' {
+				inString = false
+			}
+		case c == '"':
+			inString = true
+			strict = append(strict, c)
+		case c == '#', c == '/' && i+1 < len(data) && data[i+1] == '/':
+			for i+1 < len(data) && data[i+1] != '\n' {
+				i++
+			}
+		case c == '/' && i+1 < len(data) && data[i+1] == '*':
+			end := bytes.Index(data[i+2:], []byte("*/"))
+			if end < 0 {
+				return append(strict, data[i:]...)
+			}
+			i += end + 3
+			strict = append(strict, ' ')
+		case c == '}' || c == ']':
+			last := len(bytes.TrimRight(strict, " \t\r\n")) - 1
+			if last >= 0 && strict[last] == ',' {
+				strict[last] = ' '
+			}
+			strict = append(strict, c)
+		default:
+			strict = append(strict, c)
+		}
+	}
+	return strict
 }

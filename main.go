@@ -1,48 +1,42 @@
 package main
 
 import (
+	_ "embed"
 	"go-sing/config"
+	"go-sing/internal/singleinstance"
+	"go-sing/internal/supervisor"
 	"go-sing/ui"
 	"go-sing/vpn"
 	"log"
-	"net"
 	"os"
+
+	"fyne.io/fyne/v2"
 )
 
+//go:embed Icon.png
+var icon []byte
+
 func main() {
-	if !checkSingleInstance() {
+	if len(os.Args) > 1 && os.Args[1] == supervisor.Command {
+		os.Exit(supervisor.Main(os.Args[2:]))
+	}
+
+	first, lock, err := singleinstance.Acquire()
+	if err != nil {
+		// Better two windows than none.
+		log.Println("Could not check for another instance:", err)
+	} else if !first {
 		log.Println("Another instance is already running")
 		os.Exit(0)
 	}
 
 	configFetcher := config.NewFetcher()
 
-	app := ui.NewAppWithoutController(configFetcher)
+	app := ui.NewApp(configFetcher, fyne.NewStaticResource("Icon.png", icon))
 
-	vpnController := vpn.NewController(app)
+	vpnController := vpn.NewController(app, configFetcher)
 
 	app.SetVPNController(vpnController)
 
-	app.Run()
-}
-
-func checkSingleInstance() bool {
-	listener, err := net.Listen("tcp", "127.0.0.1:29582")
-	if err != nil {
-
-		return false
-	}
-
-	go func() {
-		defer listener.Close()
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				break
-			}
-			conn.Close()
-		}
-	}()
-
-	return true
+	app.Run(lock.Calls(), lock.Release)
 }
