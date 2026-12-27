@@ -129,6 +129,41 @@ func TestQuitRightAfterStart(t *testing.T) {
 	})
 }
 
+// TestOpeningAgainRightAfterQuit is how go-sing is restarted by hand: Quit, and a
+// double click as soon as the window is gone.
+func TestOpeningAgainRightAfterQuit(t *testing.T) {
+	modes(t, func(t *testing.T, elevated bool) {
+		s := newScenario(t, elevated)
+		app := s.installed(fakeConfig("reopen", nil))
+		app.waitWindow(true, 20*time.Second)
+		app.mustPress("start")
+		s.waitSingBoxRunning()
+		app.waitRunning()
+
+		app.quit(false)
+		s.eventually("go-sing's window should go away", 30*time.Second, func() (bool, string) {
+			_, shown := app.window()
+			return !shown, "the window is still there"
+		})
+		again := s.launch()
+		s.eventually("the go-sing that was opened next should show a window", 30*time.Second, func() (bool, string) {
+			if !again.running() {
+				return false, "it is gone: " + again.exitReason()
+			}
+			window, ok := again.window()
+			return ok && window.Visible, "it has no window yet"
+		})
+		if code := app.waitExit(20 * time.Second); code != 0 {
+			t.Errorf("the go-sing that was quit exited with code %d, want 0", code)
+		}
+
+		again.waitForStart("Start", true)
+		again.mustPress("start")
+		s.waitSingBoxRunning()
+		again.waitRunning()
+	})
+}
+
 func TestKilledGoSingLeavesNoVPNBehind(t *testing.T) {
 	modes(t, func(t *testing.T, elevated bool) {
 		s := newScenario(t, elevated)

@@ -71,6 +71,37 @@ func TestElevationPromptAccepted(t *testing.T) {
 	app.waitStopped()
 }
 
+// TestQuitWhileThePromptIsOpen answers the prompt only after go-sing was told to
+// quit: a sing-box that started then would run with nothing to stop it.
+func TestQuitWhileThePromptIsOpen(t *testing.T) {
+	for _, answer := range []struct{ name, key string }{
+		{"and accepted afterwards", "alt-y"},
+		{"and declined afterwards", "esc"},
+	} {
+		t.Run(answer.name, func(t *testing.T) {
+			s := newScenario(t, false)
+			app := s.installed(fakeConfig("uac-quit", nil))
+			s.withElevationPrompt()
+
+			app.mustPress("start")
+			s.eventually("Windows should ask whether to elevate", 20*time.Second, func() (bool, string) {
+				return promptShown(t), "no prompt appeared"
+			})
+			app.quit(false)
+			time.Sleep(scaled(2 * time.Second))
+			s.answerPrompt(answer.key)
+
+			if code := app.waitExit(40 * time.Second); code != 0 {
+				t.Errorf("go-sing exited with code %d, want 0", code)
+			}
+			s.throughout("no sing-box should run once go-sing was quit", 6*time.Second, func() (bool, string) {
+				return len(s.singBoxes()) == 0, "a sing-box process runs"
+			})
+			s.assertNoGoSingLeft()
+		})
+	}
+}
+
 func TestElevationPromptDeclined(t *testing.T) {
 	s := newScenario(t, false)
 	app := s.installed(fakeConfig("uac-no", nil))

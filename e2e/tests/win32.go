@@ -26,13 +26,25 @@ var (
 	procSetCursorPos        = user32.NewProc("SetCursorPos")
 	procSendInput           = user32.NewProc("SendInput")
 	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
+	procIsIconic            = user32.NewProc("IsIconic")
+	procFindWindowW         = user32.NewProc("FindWindowW")
+	procFindWindowExW       = user32.NewProc("FindWindowExW")
+
+	kernel32           = windows.NewLazySystemDLL("kernel32.dll")
+	procVirtualAllocEx = kernel32.NewProc("VirtualAllocEx")
+	procVirtualFreeEx  = kernel32.NewProc("VirtualFreeEx")
 )
 
 const (
-	wmNull  = 0x0000
-	wmClose = 0x0010
+	wmNull       = 0x0000
+	wmClose      = 0x0010
+	wmSysCommand = 0x0112
+	scMinimize   = 0xF020
 
 	smtoAbortIfHung = 0x0002
+
+	tbGetButton   = 0x0417
+	tbButtonCount = 0x0418
 
 	mouseeventfLeftDown = 0x0002
 	mouseeventfLeftUp   = 0x0004
@@ -47,11 +59,12 @@ type Process struct {
 }
 
 type Window struct {
-	Handle  uintptr `json:"handle"`
-	PID     uint32  `json:"pid"`
-	Class   string  `json:"class"`
-	Title   string  `json:"title"`
-	Visible bool    `json:"visible"`
+	Handle    uintptr `json:"handle"`
+	PID       uint32  `json:"pid"`
+	Class     string  `json:"class"`
+	Title     string  `json:"title"`
+	Visible   bool    `json:"visible"`
+	Minimised bool    `json:"minimised"`
 }
 
 type Point struct {
@@ -145,6 +158,8 @@ func listWindows() []Window {
 
 func describeWindow(hwnd windows.HWND) Window {
 	window := Window{Handle: uintptr(hwnd), Visible: windows.IsWindowVisible(hwnd)}
+	iconic, _, _ := procIsIconic.Call(uintptr(hwnd))
+	window.Minimised = iconic != 0
 	windows.GetWindowThreadProcessId(hwnd, &window.PID)
 
 	class := make([]uint16, 256)
@@ -161,6 +176,14 @@ func describeWindow(hwnd windows.HWND) Window {
 func closeWindow(handle uintptr) error {
 	if ret, _, err := procPostMessageW.Call(handle, wmClose, 0, 0); ret == 0 {
 		return fmt.Errorf("PostMessage(WM_CLOSE): %w", err)
+	}
+	return nil
+}
+
+// minimizeWindow does what a click on the window's minimise button does.
+func minimizeWindow(handle uintptr) error {
+	if ret, _, err := procPostMessageW.Call(handle, wmSysCommand, scMinimize, 0); ret == 0 {
+		return fmt.Errorf("PostMessage(WM_SYSCOMMAND): %w", err)
 	}
 	return nil
 }
@@ -378,4 +401,78 @@ func (table *processTable) wait(pid uint32, timeout time.Duration) (WaitResult, 
 func runTool(exe string, args ...string) (string, error) {
 	output, err := hiddenCommand(exe, args...).CombinedOutput()
 	return strings.TrimSpace(string(output)), err
+}
+
+func findWindow(parent uintptr, class string) uintptr {
+	name, _ := windows.UTF16PtrFromString(class)
+	if parent == 0 {
+		handle, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(name)), 0)
+		return handle
+	}
+	handle, _, _ := procFindWindowExW.Call(parent, 0, uintptr(unsafe.Pointer(name)), 0)
+	return handle
+}
+
+// toolbarButton is TBBUTTON.
+type toolbarButton struct {
+	Bitmap  int32
+	Command int32
+	State   byte
+	Style   byte
+	_       [6]byte
+	Data    uintptr
+	String  uintptr
+}
+
+// trayIconOwners lists the windows whose icons the notification area holds, the
+// hidden ones too. Windows 10 keeps the icons in two toolbars that a program can
+// read; where there are no such toolbars, readable is false.
+func trayIconOwners() (owners []uintptr, readable bool, err error) {
+	shown := findWindow(findWindow(findWindow(findWindow(0, "Shell_TrayWnd"), "TrayNotifyWnd"), "SysPager"), "ToolbarWindow32")
+	if shown == 0 {
+		return nil, false, nil
+	}
+	toolbars := []uintptr{shown}
+	if hidden := findWindow(findWindow(0, "NotifyIconOverflowWindow"), "ToolbarWindow32"); hidden != 0 {
+		toolbars = append(toolbars, hidden)
+	}
+
+	// A toolbar hands a button out into memory of its own process, which is Explorer.
+	var pid uint32
+	windows.GetWindowThreadProcessId(windows.HWND(shown), &pid)
+	explorer, err := windows.OpenProcess(windows.PROCESS_VM_OPERATION|windows.PROCESS_VM_READ|windows.PROCESS_VM_WRITE, false, pid)
+	if err != nil {
+		return nil, true, fmt.Errorf("open Explorer: %w", err)
+	}
+	defer windows.CloseHandle(explorer)
+	var button toolbarButton
+	remote, _, err := procVirtualAllocEx.Call(uintptr(explorer), 0, unsafe.Sizeof(button),
+		windows.MEM_COMMIT|windows.MEM_RESERVE, windows.PAGE_READWRITE)
+	if remote == 0 {
+		return nil, true, fmt.Errorf("VirtualAllocEx: %w", err)
+	}
+	defer procVirtualFreeEx.Call(uintptr(explorer), remote, 0, windows.MEM_RELEASE)
+
+	send := func(window uintptr, message uint32, wParam, lParam uintptr) uintptr {
+		var result uintptr
+		procSendMessageTimeoutW.Call(window, uintptr(message), wParam, lParam, smtoAbortIfHung, 5000, uintptr(unsafe.Pointer(&result)))
+		return result
+	}
+	for _, toolbar := range toolbars {
+		count := send(toolbar, tbButtonCount, 0, 0)
+		for index := uintptr(0); index < count; index++ {
+			if send(toolbar, tbGetButton, index, remote) == 0 {
+				continue
+			}
+			if err := windows.ReadProcessMemory(explorer, remote, (*byte)(unsafe.Pointer(&button)), unsafe.Sizeof(button), nil); err != nil || button.Data == 0 {
+				continue
+			}
+			// The button's data starts with the window that the icon belongs to.
+			var owner uintptr
+			if err := windows.ReadProcessMemory(explorer, button.Data, (*byte)(unsafe.Pointer(&owner)), unsafe.Sizeof(owner), nil); err == nil {
+				owners = append(owners, owner)
+			}
+		}
+	}
+	return owners, true, nil
 }

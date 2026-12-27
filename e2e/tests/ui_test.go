@@ -90,6 +90,72 @@ func TestTrayIconIsShown(t *testing.T) {
 	}
 }
 
+// trayIconShown tells whether the notification area holds an icon of the window,
+// and skips the test where a program cannot read the notification area.
+func trayIconShown(t *testing.T, owner uintptr) bool {
+	t.Helper()
+	owners, readable, err := trayIconOwners()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !readable {
+		t.Skip("this Windows does not let a program read what its notification area holds")
+	}
+	for _, each := range owners {
+		if each == owner {
+			return true
+		}
+	}
+	return false
+}
+
+// TestQuitTakesTheTrayIconAway is about the icon of a go-sing that is gone: Windows
+// keeps showing it until the mouse passes over it, unless go-sing removed it.
+func TestQuitTakesTheTrayIconAway(t *testing.T) {
+	for _, way := range []struct {
+		name             string
+		hidden, fromTray bool
+	}{
+		{"the Quit button", false, false},
+		{"the tray menu, with the window hidden", true, true},
+	} {
+		t.Run(way.name, func(t *testing.T) {
+			s := newScenario(t, false)
+			app := s.installed(fakeConfig("tray-icon", nil))
+			window := app.waitWindow(true, 20*time.Second)
+
+			var owner uintptr
+			s.eventually("go-sing's icon should be in the notification area", 20*time.Second, func() (bool, string) {
+				all, err := user.Windows()
+				if err != nil {
+					return false, err.Error()
+				}
+				for _, each := range all {
+					if each.PID == app.PID && each.Class == "SystrayClass" {
+						owner = each.Handle
+						return trayIconShown(t, owner), "the notification area has no icon of go-sing's"
+					}
+				}
+				return false, "go-sing has no window for its icon"
+			})
+
+			if way.hidden {
+				if err := admin.CloseWindow(window.Handle); err != nil {
+					t.Fatal(err)
+				}
+				app.waitWindow(false, 10*time.Second)
+			}
+			app.quit(way.fromTray)
+			app.waitExit(30 * time.Second)
+			if detail, gone := s.wait(5*time.Second, func() (bool, string) {
+				return !trayIconShown(t, owner), "go-sing's icon is still in the notification area"
+			}); !gone {
+				t.Error(detail)
+			}
+		})
+	}
+}
+
 // TestStartupWithAFastSubscriptionServer starts go-sing several times against a
 // subscription server that answers at once, as one on the same network does. The
 // answer then arrives while the window is still being put together.

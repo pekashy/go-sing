@@ -278,15 +278,22 @@ func clearRootDrive() {
 }
 
 func placeFile(source, target string) error {
-	os.Remove(target)
-	if os.Link(source, target) == nil {
-		return nil
-	}
 	data, err := os.ReadFile(source)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(target, data, 0755)
+	// Windows keeps the files of a program that has just ended locked for a moment.
+	for attempt := 0; attempt < 50; attempt++ {
+		os.Remove(target)
+		if os.Link(source, target) == nil {
+			return nil
+		}
+		if err = os.WriteFile(target, data, 0755); err == nil {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return err
 }
 
 // killLeftovers ends whatever an earlier test may have left running, and waits
@@ -496,9 +503,10 @@ func (s *scenario) installedWith(exe []byte, config string) *App {
 }
 
 // fakeConfig is a config for the stand-in sing-box; marker makes it recognisable
-// and script says how the stand-in should behave.
+// and script says how the stand-in should behave. The log section is what makes
+// it pass for a sing-box config.
 func fakeConfig(marker string, script map[string]any) string {
-	document := map[string]any{"marker": marker}
+	document := map[string]any{"marker": marker, "log": map[string]any{"level": "info"}}
 	if script != nil {
 		document["fakebox"] = script
 	}
@@ -843,12 +851,14 @@ func (a *App) waitForStart(label string, enabled bool) State {
 		})
 }
 
-// waitRunning waits until the window shows the VPN as running: Stop enabled, Start not.
+// waitRunning waits until the window shows the VPN as running: Stop enabled, and
+// Start disabled under its own name, which it loses while the VPN is on its way up.
 func (a *App) waitRunning() State {
 	a.s.t.Helper()
 	return a.waitForState("the window should show the VPN as running", 20*time.Second, func(state State) (bool, string) {
 		start, stop := state.Button("start"), state.Button("stop")
-		return !start.Enabled && stop.Enabled, fmt.Sprintf("Start enabled=%v, Stop enabled=%v", start.Enabled, stop.Enabled)
+		return start.Text == "Start" && !start.Enabled && stop.Enabled,
+			fmt.Sprintf("Start reads %q and enabled=%v, Stop enabled=%v", start.Text, start.Enabled, stop.Enabled)
 	})
 }
 

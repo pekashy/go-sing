@@ -25,6 +25,7 @@ type Sys interface {
 	Processes() ([]Process, error)
 	Windows() ([]Window, error)
 	CloseWindow(handle uintptr) error
+	MinimizeWindow(handle uintptr) error
 	WindowResponds(handle uintptr, timeout time.Duration) (bool, error)
 	ClientOrigin(handle uintptr) (Point, error)
 	Click(handle uintptr, x, y int32) error
@@ -44,6 +45,7 @@ func (s *localSys) Kill(pid uint32) error                  { return killProcess(
 func (s *localSys) Processes() ([]Process, error)          { return listProcesses() }
 func (s *localSys) Windows() ([]Window, error)             { return listWindows(), nil }
 func (s *localSys) CloseWindow(handle uintptr) error       { return closeWindow(handle) }
+func (s *localSys) MinimizeWindow(handle uintptr) error    { return minimizeWindow(handle) }
 func (s *localSys) SetConsentPrompt(prompt bool) error     { return setConsentPrompt(prompt) }
 func (s *localSys) Click(handle uintptr, x, y int32) error { return clickAt(handle, x, y) }
 func (s *localSys) ClientOrigin(handle uintptr) (Point, error) {
@@ -131,6 +133,9 @@ func runAgent(address, token string, parentPID uint32) error {
 	serveCall(mux, token, "/windows", func(empty) ([]Window, error) { return sys.Windows() })
 	serveCall(mux, token, "/close-window", func(r handleRequest) (empty, error) {
 		return empty{}, sys.CloseWindow(r.Handle)
+	})
+	serveCall(mux, token, "/minimize-window", func(r handleRequest) (empty, error) {
+		return empty{}, sys.MinimizeWindow(r.Handle)
 	})
 	serveCall(mux, token, "/window-responds", func(r handleRequest) (bool, error) {
 		return sys.WindowResponds(r.Handle, r.Timeout)
@@ -242,6 +247,11 @@ func (s *remoteSys) Windows() ([]Window, error) {
 
 func (s *remoteSys) CloseWindow(handle uintptr) error {
 	_, err := callAgent[handleRequest, empty](s, "/close-window", handleRequest{Handle: handle})
+	return err
+}
+
+func (s *remoteSys) MinimizeWindow(handle uintptr) error {
+	_, err := callAgent[handleRequest, empty](s, "/minimize-window", handleRequest{Handle: handle})
 	return err
 }
 

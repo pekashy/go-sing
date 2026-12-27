@@ -180,6 +180,28 @@ func TestSecondLaunchWhileTheWindowIsOpen(t *testing.T) {
 	}
 }
 
+func TestSecondLaunchRestoresAMinimisedWindow(t *testing.T) {
+	s := newScenario(t, false)
+	app := s.installed(fakeConfig("second-launch-minimised", nil))
+	window := app.waitWindow(true, 20*time.Second)
+	if err := admin.MinimizeWindow(window.Handle); err != nil {
+		t.Fatal(err)
+	}
+	s.eventually("the window should be minimised", 10*time.Second, func() (bool, string) {
+		now, _ := app.window()
+		return now.Minimised, "it is not"
+	})
+
+	second := s.launchAnother()
+	if code := second.waitExit(20 * time.Second); code != 0 {
+		t.Errorf("the second go-sing exited with code %d, want 0", code)
+	}
+	s.eventually("the second launch should bring the minimised window back", 10*time.Second, func() (bool, string) {
+		now, found := app.window()
+		return found && now.Visible && !now.Minimised, fmt.Sprintf("visible=%v, minimised=%v", now.Visible, now.Minimised)
+	})
+}
+
 func TestStartsAlthoughAnotherProgramUsesPort29582(t *testing.T) {
 	// go-sing 1.1 recognises a running copy of itself by this TCP port being taken.
 	listener, err := net.Listen("tcp", "127.0.0.1:29582")

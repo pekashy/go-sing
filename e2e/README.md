@@ -13,7 +13,9 @@ e2e/run.sh -test.run Quit    # only the tests whose name contains "Quit"
 ```
 
 The run prints every test as it finishes and ends with a list of the failed ones.
-The full log and the screenshots are in `.vm/results/<target>/<time>/`.
+The full log and the screenshots are in `.vm/results/<target>/<time>/`. All tests
+together take about twenty minutes on an Apple Silicon Mac, and a little over
+half an hour in GitHub Actions.
 
 ## What you need
 
@@ -129,8 +131,10 @@ the endpoint stands for something a user can do.
 - `fakebox` accepts sing-box's command line, records how it was started (its
   arguments, working directory, whether it is elevated, whether it has a visible
   console window), and then follows a script from the config it was given: print
-  these lines, exit with this code, write twenty thousand log lines. The tests
-  about starting, stopping, closing and updating use it.
+  these lines, exit with this code, write twenty thousand log lines, ignore the
+  request to shut down. When it is asked to shut down it also records that, which
+  is how a test tells an orderly end from a kill. The tests about starting,
+  stopping, closing and updating use it.
 - The real sing-box runs in `tunnel_test.go`, with a config shaped like the one
   users get: a TUN device that takes over the routing table and the DNS. Its way
   out is a SOCKS server inside the test program, behind which a web site and a

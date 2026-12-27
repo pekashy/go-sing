@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,89 @@ func TestStartAndStop(t *testing.T) {
 		s.waitNoSingBox("Stop should end sing-box")
 		assertTray(t, app.waitStopped(), true, false)
 		assertNoErrorsLogged(t, app.waitForLog("VPN connection stopped", 15*time.Second).Logs)
+	})
+}
+
+// exitReason is what the stand-in sing-box wrote down when it ended by its own
+// doing; one that was killed leaves nothing.
+func (s *scenario) exitReason(pid int) string {
+	reason, _ := os.ReadFile(filepath.Join(s.dataDir, "fakebox", strconv.Itoa(pid)+".exit"))
+	return string(reason)
+}
+
+// TestSingBoxIsAskedToShutDown is about how sing-box ends. A sing-box that is
+// killed has no chance to take its network device, routes and DNS settings away.
+func TestSingBoxIsAskedToShutDown(t *testing.T) {
+	ways := []struct {
+		name string
+		end  func(app *App)
+	}{
+		{"by Stop", func(app *App) { app.mustPress("stop") }},
+		{"by Quit", func(app *App) { app.quit(false) }},
+		{"when go-sing is killed", func(app *App) { app.kill() }},
+	}
+	modes(t, func(t *testing.T, elevated bool) {
+		for _, way := range ways {
+			t.Run(way.name, func(t *testing.T) {
+				s := newScenario(t, elevated)
+				app := s.installed(fakeConfig("orderly", nil))
+				app.mustPress("start")
+				record := s.waitLaunches(1)[0]
+				app.waitRunning()
+
+				way.end(app)
+				s.waitNoSingBox("sing-box should end")
+				if reason := s.exitReason(record.PID); reason != "interrupt" {
+					t.Errorf("sing-box was ended without being asked to shut down (the reason it left: %q)", reason)
+				}
+				if log := s.readData(filepath.Join("logs", "sing-box.log")); strings.Contains(log, "was ended") {
+					t.Errorf("sing-box's log file says that it was ended by force:\n%s", indent(lastLines(log, 5)))
+				}
+				s.eventually("sing-box's last words should be in its log file", 5*time.Second, func() (bool, string) {
+					log := s.readData(filepath.Join("logs", "sing-box.log"))
+					return strings.Contains(log, "sing-box closed"), "it ends with:\n" + indent(lastLines(log, 5))
+				})
+			})
+		}
+	})
+}
+
+// TestSingBoxThatWillNotGoIsEnded covers a sing-box that hangs: asking is not enough then.
+func TestSingBoxThatWillNotGoIsEnded(t *testing.T) {
+	stubborn := fakeConfig("stubborn", map[string]any{"ignore_interrupt": true})
+	modes(t, func(t *testing.T, elevated bool) {
+		t.Run("by Stop", func(t *testing.T) {
+			s := newScenario(t, elevated)
+			app := s.installed(stubborn)
+			app.mustPress("start")
+			s.waitSingBoxRunning()
+			app.waitRunning()
+
+			app.mustPress("stop")
+			s.waitNoSingBox("Stop should end a sing-box that does not shut down when asked")
+			app.waitStopped()
+			assertNoErrorsLogged(t, app.waitForLog("VPN connection stopped", 15*time.Second).Logs)
+			app.waitForLog("did not shut down", 5*time.Second)
+
+			app.mustPress("start")
+			s.waitLaunches(2)
+			app.waitRunning()
+		})
+
+		t.Run("by Quit", func(t *testing.T) {
+			s := newScenario(t, elevated)
+			app := s.installed(stubborn)
+			app.mustPress("start")
+			s.waitSingBoxRunning()
+			app.waitRunning()
+
+			app.quit(false)
+			if code := app.waitExit(30 * time.Second); code != 0 {
+				t.Errorf("go-sing exited with code %d, want 0", code)
+			}
+			s.waitNoSingBox("quitting go-sing should end a sing-box that does not shut down when asked")
+			s.assertNoGoSingLeft()
+		})
 	})
 }
 

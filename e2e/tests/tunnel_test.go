@@ -112,7 +112,9 @@ func TestTunnelCarriesTraffic(t *testing.T) {
 
 		app.mustPress("stop")
 		ts.waitTunnelGone()
-		app.waitStopped()
+		if state := app.waitStopped(); strings.Contains(state.Logs, "was ended") {
+			t.Errorf("the real sing-box did not shut down when asked and had to be ended:\n%s", indent(lastLines(state.Logs, 6)))
+		}
 	})
 }
 
