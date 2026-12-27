@@ -25,6 +25,10 @@ func TestFirstRunSetsEverythingUp(t *testing.T) {
 
 	app := s.launch()
 	app.waitWindow(true, 30*time.Second)
+	s.waitInstalled(fakebox, "sing-box should be downloaded and unpacked")
+	s.eventually("config.json should hold the subscription's config", 30*time.Second, func() (bool, string) {
+		return s.readData("config.json") == config, fmt.Sprintf("it holds %.80q", s.readData("config.json"))
+	})
 	state := app.waitForStart("Start", true)
 
 	if state.URL != delivery.DefaultSubscriptionURL {
@@ -38,9 +42,6 @@ func TestFirstRunSetsEverythingUp(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(s.dataDir, "sing-box.zip")); err == nil {
 		t.Errorf("the downloaded archive was left behind")
-	}
-	if s.readData("config.json") != config {
-		t.Errorf("config.json is not what the subscription serves")
 	}
 	if saved := s.savedAppConfig(); saved.SubscriptionURL != delivery.DefaultSubscriptionURL || saved.CurrentSingBoxVersion != version {
 		t.Errorf("saved settings are %+v, want the default subscription and version %s", saved, version)
@@ -139,6 +140,28 @@ func TestSecondLaunchBringsBackTheHiddenWindow(t *testing.T) {
 	}
 	if ok, detail := app.responsive(); !ok {
 		t.Error(detail)
+	}
+}
+
+// TestSecondLaunchReachesAGoSingRunAsAdministrator covers the pair that Windows
+// keeps apart: the hidden go-sing was started with "Run as administrator", and the
+// one the user starts now, by a double click, was not.
+func TestSecondLaunchReachesAGoSingRunAsAdministrator(t *testing.T) {
+	s := newScenario(t, true)
+	app := s.installed(fakeConfig("second-launch-elevated", nil))
+	window := app.waitWindow(true, 20*time.Second)
+	if err := admin.CloseWindow(window.Handle); err != nil {
+		t.Fatal(err)
+	}
+	app.waitWindow(false, 10*time.Second)
+
+	second := s.launchAs(false)
+	if code := second.waitExit(20 * time.Second); code != 0 {
+		t.Errorf("the second go-sing exited with code %d, want 0", code)
+	}
+	app.waitWindow(true, 10*time.Second)
+	if count := len(processesNamed(t, goSingExe)); count != 1 {
+		t.Errorf("%d go-sing processes run, want one", count)
 	}
 }
 

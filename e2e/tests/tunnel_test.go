@@ -198,13 +198,9 @@ func TestConfigRejectedBySingBoxIsReported(t *testing.T) {
 		app := s.installedWith(realSingBox, `{"log": {"level": "info"}, "inbounds": [{"type": "no-such-inbound", "tag": "in"}]}`)
 
 		app.mustPress("start")
-		state := app.waitForLog("no-such-inbound", 30*time.Second)
+		app.waitForLog("no-such-inbound", 30*time.Second)
 		s.waitNoSingBox("sing-box should have ended by itself")
 		app.waitStopped()
-		for _, claim := range []string{"VPN connection established", "Connected to server"} {
-			if strings.Contains(state.Logs, claim) || strings.Contains(app.logs(), claim) {
-				t.Errorf("the log window says %q although sing-box refused the config", claim)
-			}
-		}
+		app.assertNoConnectionClaimed("sing-box refused the config")
 	})
 }

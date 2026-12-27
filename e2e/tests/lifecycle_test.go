@@ -174,13 +174,29 @@ func TestFailedStartIsReported(t *testing.T) {
 		s.waitLaunches(1)
 		s.waitNoSingBox("the failing sing-box should have ended by itself")
 
-		state := app.waitStopped()
-		state = app.waitForLog(reason, 20*time.Second)
-		for _, claim := range []string{"VPN connection established", "Connected to server"} {
-			if strings.Contains(state.Logs, claim) {
-				t.Errorf("the log window says %q although sing-box failed to start", claim)
-			}
-		}
+		app.waitStopped()
+		app.waitForLog(reason, 20*time.Second)
+		app.assertNoConnectionClaimed("sing-box failed to start")
+	})
+}
+
+// TestStopWhileSingBoxIsStillStarting presses Stop before sing-box has said that
+// it is up, as a user does whose connection hangs.
+func TestStopWhileSingBoxIsStillStarting(t *testing.T) {
+	modes(t, func(t *testing.T, elevated bool) {
+		s := newScenario(t, elevated)
+		app := s.installed(fakeConfig("slow-start", map[string]any{
+			"start_delay_ms": scaled(30 * time.Second).Milliseconds(),
+		}))
+
+		app.mustPress("start")
+		s.waitSingBoxRunning()
+		s.eventually("Stop should be usable while sing-box is still starting", 10*time.Second, func() (bool, string) {
+			return app.press("stop"), "it stays disabled"
+		})
+		s.waitNoSingBox("Stop should end a sing-box that has not finished starting")
+		app.waitStopped()
+		app.assertNoConnectionClaimed("sing-box never finished starting")
 	})
 }
 

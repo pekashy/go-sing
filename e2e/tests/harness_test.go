@@ -227,6 +227,9 @@ func newScenarioIn(t *testing.T, elevated bool, kind dirKind) *scenario {
 
 	s.home = filepath.Join(workDir, s.name)
 	os.RemoveAll(s.home)
+	if err := os.MkdirAll(s.home, 0755); err != nil {
+		t.Fatal(err)
+	}
 	switch kind {
 	case plainDir:
 		s.dir = filepath.Join(s.home, "app")
@@ -672,6 +675,11 @@ func (s *scenario) launch() *App {
 // launchAnother starts go-sing without making it the scenario's main instance.
 func (s *scenario) launchAnother() *App {
 	s.t.Helper()
+	return s.launchAs(s.admin)
+}
+
+func (s *scenario) launchAs(elevated bool) *App {
+	s.t.Helper()
 	port := freePort(s.t)
 	app := &App{
 		s:          s,
@@ -680,7 +688,7 @@ func (s *scenario) launchAnother() *App {
 		stderrPath: filepath.Join(s.home, fmt.Sprintf("go-sing-%d.stderr.log", port)),
 		client:     &http.Client{Timeout: scaled(5 * time.Second)},
 	}
-	if s.admin {
+	if elevated {
 		app.spawner = admin
 	}
 	pid, err := app.spawner.Spawn(SpawnRequest{
@@ -857,6 +865,21 @@ func (a *App) waitForLog(text string, timeout time.Duration) State {
 	a.s.t.Helper()
 	return a.waitForState(fmt.Sprintf("the log window should show %q", text), timeout, func(state State) (bool, string) {
 		return strings.Contains(state.Logs, text), "it shows:\n" + indent(lastLines(state.Logs, 15))
+	})
+}
+
+// assertNoConnectionClaimed watches the log window for a while, because a message
+// can reach it some seconds after the event it is about.
+func (a *App) assertNoConnectionClaimed(although string) {
+	a.s.t.Helper()
+	a.s.throughout("the log window should not say that the VPN is connected", 8*time.Second, func() (bool, string) {
+		logs := a.logs()
+		for _, claim := range []string{"VPN connection established", "Connected to server"} {
+			if strings.Contains(logs, claim) {
+				return false, fmt.Sprintf("it says %q although %s", claim, although)
+			}
+		}
+		return true, ""
 	})
 }
 

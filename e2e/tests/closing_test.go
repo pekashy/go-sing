@@ -92,6 +92,30 @@ func testQuit(t *testing.T, fromTray bool) {
 func TestQuitButton(t *testing.T)      { testQuit(t, false) }
 func TestQuitFromTheTray(t *testing.T) { testQuit(t, true) }
 
+// TestQuitFromTheTrayWithTheWindowHidden is how go-sing is usually ended: its
+// window was closed long ago and only the tray icon is left.
+func TestQuitFromTheTrayWithTheWindowHidden(t *testing.T) {
+	modes(t, func(t *testing.T, elevated bool) {
+		s := newScenario(t, elevated)
+		app := s.installed(fakeConfig("quit-hidden", nil))
+		window := app.waitWindow(true, 20*time.Second)
+		app.mustPress("start")
+		s.waitSingBoxRunning()
+		app.waitRunning()
+		if err := admin.CloseWindow(window.Handle); err != nil {
+			t.Fatal(err)
+		}
+		app.waitWindow(false, 10*time.Second)
+
+		app.quit(true)
+		if code := app.waitExit(30 * time.Second); code != 0 {
+			t.Errorf("go-sing exited with code %d, want 0", code)
+		}
+		s.waitNoSingBox("quitting go-sing should stop the VPN")
+		s.assertNoGoSingLeft()
+	})
+}
+
 func TestQuitRightAfterStart(t *testing.T) {
 	modes(t, func(t *testing.T, elevated bool) {
 		s := newScenario(t, elevated)

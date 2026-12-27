@@ -137,6 +137,7 @@ func TestInterruptedDownloadIsRetried(t *testing.T) {
 	s.serveSubscription("default", fakeConfig("interrupted", nil))
 
 	app := s.launch()
+	app.waitForStart("Downloading...", false)
 	s.eventually("the download should succeed once the server stops breaking it off", 120*time.Second, func() (bool, string) {
 		state, err := app.State()
 		if err != nil {
@@ -151,6 +152,30 @@ func TestInterruptedDownloadIsRetried(t *testing.T) {
 	})
 	app.mustPress("start")
 	s.waitSingBoxRunning()
+}
+
+// TestStartIsNotOfferedBeforeSingBoxIsInstalled looks at the first moments of a
+// first run, when there is nothing yet that Start could start.
+func TestStartIsNotOfferedBeforeSingBoxIsInstalled(t *testing.T) {
+	s := newScenario(t, false)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	s.content.ServeJSON("/delivery", s.release("2.0.0-e2e", fakebox))
+	s.content.Handle(s.archivePath("2.0.0-e2e"), serveHang(release))
+	s.serveSubscription("default", fakeConfig("not-yet", nil))
+
+	app := s.launch()
+	app.waitWindow(true, 30*time.Second)
+	s.throughout("with no sing-box installed", 6*time.Second, func() (bool, string) {
+		state, err := app.State()
+		if err != nil {
+			return true, ""
+		}
+		if state.Button("start").Enabled || state.TrayItem("Start VPN").Enabled {
+			return false, "Start can be pressed"
+		}
+		return !state.Button("stop").Enabled, "Stop can be pressed"
+	})
 }
 
 func TestHalfWrittenSingBoxIsReplaced(t *testing.T) {
