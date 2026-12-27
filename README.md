@@ -55,6 +55,16 @@ fyne package -os windows
 ####  Delivery config
 Check `delivery` folder to preload client with your own configuration before build.
 
+#### Tests
+
+```bash
+go test ./config/... ./vpn/... ./internal/...
+```
+
+These run on any system. The tests that run `go-sing.exe` on a Windows desktop in a
+virtual machine, with the real sing-box and real traffic, are described in
+[e2e/README.md](e2e/README.md).
+
 ## ⚙️ Configuration
 
 ###  Hosting Your Config

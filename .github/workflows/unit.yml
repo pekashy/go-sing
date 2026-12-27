@@ -1,0 +1,35 @@
+name: unit
+
+# Runs the tests that need no virtual machine: the config checks, the VPN
+# controller and the sing-box installer on both systems, and on Windows also the
+# supervisor with a stand-in sing-box and the packages that draw the window.
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            packages: ./config/... ./vpn/... ./internal/...
+          # The window's packages need a C compiler and OpenGL headers, which only the Windows runner has ready.
+          - os: windows-latest
+            packages: . ./config/... ./vpn/... ./internal/... ./ui/...
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Vet
+        run: go vet ${{ matrix.packages }}
+
+      - name: Test
+        run: go test -count=1 ${{ matrix.packages }}
