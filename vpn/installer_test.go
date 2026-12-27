@@ -18,8 +18,6 @@ import (
 
 const inArchivePath = "sing-box-1.0-windows-amd64/sing-box.exe"
 
-// deliveryServer stands in for the server that tells go-sing which sing-box to
-// use, and for the one that has the archive.
 type deliveryServer struct {
 	server *httptest.Server
 

@@ -62,7 +62,7 @@ default_target() {
     esac
 }
 
-# Sets the per-target variables. Call before anything else.
+# Sets the per-target variables, so call it before anything else.
 vm_target() {
     TARGET="${1:-${GOSING_VM_TARGET:-$(default_target)}}"
     case "$TARGET" in
@@ -114,8 +114,8 @@ vm_pick_accel() {
     QEMU_ACCEL="${GOSING_VM_ACCEL:-$QEMU_ACCEL}"
 }
 
-# Finds the UEFI code image and a template for the variable store.
-# FW_VARS_TEMPLATE is empty when the package ships none (Homebrew's QEMU, for x86); vm_new_vars then writes one.
+# Finds the UEFI code image and FW_VARS_TEMPLATE, which stays empty when the package ships no
+# template for the variable store (Homebrew's QEMU, for x86): vm_new_vars then writes one.
 vm_firmware() {
     local pair candidates code vars prefix
     candidates=""

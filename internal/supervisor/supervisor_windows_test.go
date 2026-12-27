@@ -92,7 +92,6 @@ func actAsSingBox() int {
 
 const patience = 60 * time.Second
 
-// stage is a folder laid out like go-sing's, with this program in both roles.
 type stage struct {
 	t       *testing.T
 	exe     string
@@ -134,7 +133,6 @@ func (s *stage) singBox() string { return filepath.Join(s.dataDir, config.SingBo
 
 func (s *stage) configPath() string { return filepath.Join(s.dataDir, config.SingBoxConfigFile) }
 
-// direct writes the config that tells the stand-in sing-box how to behave.
 func (s *stage) direct(a act) {
 	s.t.Helper()
 	data, _ := json.Marshal(a)
@@ -181,8 +179,7 @@ func alive(pid int) bool {
 	return state == uint32(windows.WAIT_TIMEOUT)
 }
 
-// await reads events until one of the wanted kind arrives, and returns it
-// together with the log lines that came before it.
+// await also returns the log lines that came before the event.
 func await(t *testing.T, session *Session, kind string) (Event, []string) {
 	t.Helper()
 	var lines []string
@@ -378,8 +375,7 @@ func TestBusyOutputDoesNotHoldSingBoxUp(t *testing.T) {
 	s := newStage(t, act{Behaviour: "chatty", Lines: lines})
 	session := s.launch()
 
-	// Nobody takes the supervisor's messages, as when go-sing's window is frozen.
-	// sing-box must get its lines written all the same.
+	// Nobody takes the supervisor's messages, as when go-sing's window is frozen, and sing-box must get its lines written all the same.
 	eventually(t, "sing-box should get its lines written", func() bool { return s.noted(chatterNote) })
 
 	got := awaitLine(t, session, "sing-box started")

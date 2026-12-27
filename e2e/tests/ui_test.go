@@ -37,9 +37,7 @@ func TestWindowIsOnlyTouchedFromItsOwnThread(t *testing.T) {
 	})
 }
 
-// TestMouseClicksReachTheButtons presses Start and Stop with the mouse. The other
-// tests press buttons through go-sing's test hook; this one shows that the hook
-// stands for something a user can really do.
+// The other tests press buttons through go-sing's test hook; this one shows that the hook stands for something a user can really do.
 func TestMouseClicksReachTheButtons(t *testing.T) {
 	modes(t, func(t *testing.T, elevated bool) {
 		s := newScenario(t, elevated)
@@ -205,9 +203,7 @@ func TestQuitTakesTheTrayIconAway(t *testing.T) {
 	}
 }
 
-// TestStartupWithAFastSubscriptionServer starts go-sing several times against a
-// subscription server that answers at once, as one on the same network does. The
-// answer then arrives while the window is still being put together.
+// A subscription server on the same network answers while the window is still being put together.
 func TestStartupWithAFastSubscriptionServer(t *testing.T) {
 	modes(t, func(t *testing.T, elevated bool) {
 		for attempt := 1; attempt <= 5; attempt++ {

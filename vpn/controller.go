@@ -1,4 +1,3 @@
-// Package vpn starts and stops sing-box and keeps sing-box.exe installed.
 package vpn
 
 import (
@@ -53,7 +52,7 @@ var (
 	shutdownGrace = 12 * time.Second
 )
 
-// session is the part of supervisor.Session that the controller uses.
+// session is what the controller needs of supervisor.Session, so that a test can stand in for the supervisor.
 type session interface {
 	Events() <-chan supervisor.Event
 	Stop()
@@ -110,7 +109,6 @@ func (c *Controller) OnChange(onChange func()) {
 	c.onChange = onChange
 }
 
-// OnDeliveryConfig names the function that gets every delivery config that was fetched.
 func (c *Controller) OnDeliveryConfig(onDelivery func(*config.DeliveryConfig)) {
 	c.onDelivery = onDelivery
 }
@@ -129,8 +127,7 @@ func (c *Controller) singBoxPath() string {
 	return filepath.Join(c.dataDir, config.SingBoxExeName)
 }
 
-// StartVPN begins a VPN session and returns at once; how the session fares is
-// logged and shows in Status.
+// StartVPN returns at once; how the session fares is logged and shows in Status.
 func (c *Controller) StartVPN() error {
 	c.mutex.Lock()
 	if c.state != Stopped || c.ctx.Err() != nil {
@@ -181,8 +178,7 @@ func (c *Controller) StopVPN() {
 	}
 }
 
-// Shutdown stops the VPN and waits until sing-box is gone, within limits; go-sing
-// calls it before it exits.
+// Shutdown waits until sing-box is gone, within limits.
 func (c *Controller) Shutdown() {
 	c.cancel()
 	c.StopVPN()
@@ -223,8 +219,7 @@ func (c *Controller) runSession(launching context.Context, ended chan struct{}) 
 	c.wakeInstaller()
 }
 
-// superviseSession runs sing-box until it has ended and returns the line that
-// tells the user how it went.
+// The line that superviseSession returns tells the user how the session went.
 func (c *Controller) superviseSession(launching context.Context) string {
 	if !isElevated() {
 		c.logger.Log("Admin privileges required, launching sing-box with elevation...")

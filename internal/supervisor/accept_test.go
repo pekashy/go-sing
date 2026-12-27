@@ -15,7 +15,6 @@ type accepted struct {
 	err  error
 }
 
-// listen starts acceptSupervisor on a port of its own and returns a way to call it.
 func listen(t *testing.T, token string, wait timeouts) (dial func() net.Conn, result <-chan accepted) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

@@ -67,7 +67,6 @@ func (l *link) send(kind, payload string) error {
 	return l.writer.Flush()
 }
 
-// forward passes sing-box's output on until the outbox is closed and empty.
 func (l *link) forward(lines *outbox) {
 	for {
 		batch, skipped, more := lines.take()

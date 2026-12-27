@@ -12,9 +12,6 @@ import (
 	"time"
 )
 
-// The tests in this file are about launching go-sing: the first time, again while
-// it already runs, from awkward folders, and when its servers do not answer.
-
 func TestFirstRunSetsEverythingUp(t *testing.T) {
 	s := newScenario(t, false)
 	const version = "2.0.0-e2e"

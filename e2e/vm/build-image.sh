@@ -95,8 +95,8 @@ install_windows() {
         sha_check 1 "$esd_sha1" "$esd"
     fi
 
-    # Setup unpacks the image inside the VM. An emulated processor is slow at that, so
-    # there the image is stored unpacked; otherwise it is packed with the fast algorithm.
+    # An emulated processor is slow at unpacking the image inside the VM, so there it is
+    # stored unpacked; otherwise it is packed with the fast algorithm.
     local compression=XPRESS
     [ "$QEMU_ACCEL" = tcg ] && compression=none
     local setup_iso="$BUILD_DIR/setup.iso" setup_key

@@ -97,14 +97,12 @@ func (s *ContentServer) Handle(path string, handler http.HandlerFunc) {
 	s.routes[path] = handler
 }
 
-// Hits is how many requests have arrived for a path.
 func (s *ContentServer) Hits(path string) int {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	return len(s.hits[path])
 }
 
-// HitsSince counts the requests for a path that arrived after a moment.
 func (s *ContentServer) HitsSince(path string, since time.Time) int {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
@@ -180,10 +178,7 @@ const (
 	tunnelDomain = "gosing.test"
 )
 
-// Tunnel plays everything on the far side of the VPN: a SOCKS5 server for sing-box
-// to connect out to, and behind it a web site and a DNS server that exist nowhere
-// else. Their addresses are in a range reserved for documentation, so a request
-// can reach them only by travelling through sing-box.
+// Tunnel plays everything on the far side of the VPN, at addresses reserved for documentation, so that a request can reach them only by travelling through sing-box.
 type Tunnel struct {
 	SocksPort int
 	// Greeting is what the web site answers with; it differs for every Tunnel.
@@ -251,7 +246,6 @@ func (t *Tunnel) Close() {
 	}
 }
 
-// Connects lists the destinations sing-box has asked the SOCKS server for.
 func (t *Tunnel) Connects() []string {
 	t.mutex.Lock()
 	defer t.mutex.Unlock()
@@ -268,7 +262,6 @@ func (t *Tunnel) ConnectCount(target string) int {
 	return count
 }
 
-// Queries lists the names the DNS server behind the tunnel was asked for.
 func (t *Tunnel) Queries() []string {
 	t.mutex.Lock()
 	defer t.mutex.Unlock()
@@ -441,9 +434,7 @@ func (t *Tunnel) answerDNS(query []byte) ([]byte, error) {
 	return answer.Pack()
 }
 
-// SingBoxConfig is a sing-box configuration shaped like the one real users get: a
-// TUN device that takes over the routing table and the DNS, and one way out. Only
-// the way out differs: it is this Tunnel's SOCKS server and not a real VPN server.
+// SingBoxConfig is shaped like the config real users get, a TUN device that takes over routing and DNS; only the way out differs, which is this Tunnel's SOCKS server.
 func (t *Tunnel) SingBoxConfig() string {
 	config := map[string]any{
 		"log": map[string]any{"level": "info", "timestamp": true},

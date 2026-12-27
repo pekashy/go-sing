@@ -15,9 +15,7 @@ import (
 	"time"
 )
 
-// Sys is what the tests ask of Windows. The tests themselves run without
-// administrator rights, as a user's programs do; whatever needs those rights goes
-// to a second copy of the test program that runs elevated, the agent.
+// The tests run without administrator rights, as a user's programs do; whatever needs those rights goes to a second, elevated copy of the test program, the agent.
 type Sys interface {
 	Spawn(request SpawnRequest) (uint32, error)
 	Wait(pid uint32, timeout time.Duration) (WaitResult, error)
@@ -106,7 +104,6 @@ func serveCall[Request, Response any](mux *http.ServeMux, token, path string, ha
 	})
 }
 
-// runAgent serves a localSys to the tests until they say goodbye or go away.
 func runAgent(address, token string, parentPID uint32) error {
 	if !isElevated() {
 		return fmt.Errorf("the agent was started without administrator rights")
@@ -284,7 +281,6 @@ func (s *remoteSys) Run(exe string, args ...string) (string, error) {
 	return response.Output, nil
 }
 
-// startAgent launches this same program elevated and waits until it answers.
 func startAgent() (*remoteSys, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

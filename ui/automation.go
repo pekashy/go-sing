@@ -13,10 +13,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 )
 
-// AutomationEnv names the variable that switches on a loopback HTTP endpoint for
-// the end-to-end tests. The window is drawn with OpenGL, so no accessibility tool
-// can find its buttons; this endpoint presses them on the UI thread instead, the
-// way a click would, and reports what the window shows.
+// AutomationEnv switches on a loopback HTTP endpoint that presses the window's buttons for the end-to-end tests: the window is drawn with OpenGL, where no accessibility tool finds them.
 const AutomationEnv = "GO_SING_AUTOMATION"
 
 type automationButton struct {

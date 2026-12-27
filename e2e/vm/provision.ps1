@@ -23,8 +23,8 @@ function Set-Reg([string]$key, [string]$name, $value, [string]$type = 'DWord') {
 }
 
 Step 'uac: split token, silent elevation' {
-    # UAC stays on, so a normal launch of go-sing is not elevated, exactly as on a user's PC.
-    # Only the consent prompt is switched off; tests that need the prompt switch it back on.
+    # UAC stays on, so a normal launch of go-sing is not elevated, as on a user's PC; only the
+    # consent prompt is switched off, and tests that need the prompt switch it back on.
     $policies = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
     Set-Reg $policies 'EnableLUA' 1
     Set-Reg $policies 'ConsentPromptBehaviorAdmin' 0

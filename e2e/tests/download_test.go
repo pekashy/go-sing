@@ -14,9 +14,6 @@ import (
 	"time"
 )
 
-// The tests in this file are about how go-sing gets sing-box.exe: the delivery
-// config that says which build to use, the download, and updates.
-
 func (s *scenario) waitInstalled(exe []byte, why string) {
 	s.t.Helper()
 	s.eventually(why, 90*time.Second, func() (bool, string) {

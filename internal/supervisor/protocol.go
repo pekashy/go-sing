@@ -7,7 +7,6 @@ import (
 	"unicode/utf8"
 )
 
-// Command is the first command-line argument that makes go-sing act as the supervisor.
 const Command = "supervise"
 
 // The two copies talk over a loopback TCP connection, one message a line: a word, a space, the rest.
@@ -24,7 +23,6 @@ const (
 	EventLost = "lost"
 )
 
-// Event is a message of the supervisor: Kind is one of the Msg constants, or EventLost.
 type Event struct {
 	Kind string
 	Text string
@@ -70,7 +68,6 @@ func CleanLine(line string) string {
 	return strings.TrimRight(clean.String(), " ")
 }
 
-// skipEscape returns the index after the escape sequence that starts at line[at].
 func skipEscape(line string, at int) int {
 	i := at + 1
 	if i >= len(line) || line[i] != '[' {

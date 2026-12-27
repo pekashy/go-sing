@@ -28,7 +28,7 @@ type logLine struct {
 	text string
 }
 
-// logBook holds the lines of the log view; any goroutine may add to it.
+// Any goroutine may add to a logBook.
 type logBook struct {
 	mutex     sync.Mutex
 	turn      uint64
@@ -36,8 +36,7 @@ type logBook struct {
 	singBox   []logLine
 	leftOut   bool
 	scheduled bool
-	// cost is how long the last redraw took.
-	cost time.Duration
+	cost      time.Duration
 }
 
 // add returns how long to wait before the view is redrawn, or 0 when a redraw is on its way already.

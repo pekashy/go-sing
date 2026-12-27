@@ -1,5 +1,3 @@
-// Package elevation is about administrator rights: whether go-sing has them, and
-// how it starts a process that does.
 package elevation
 
 import (
@@ -45,8 +43,7 @@ func IsElevated() bool {
 	return windows.GetCurrentProcessToken().IsElevated()
 }
 
-// StartElevated starts a program with administrator rights and without a window,
-// after Windows has asked the user; the caller closes the process handle it gets.
+// The caller closes the process handle that StartElevated returns.
 func StartElevated(exe, arguments string) (windows.Handle, error) {
 	verb, _ := windows.UTF16PtrFromString("runas")
 	file, err := windows.UTF16PtrFromString(exe)

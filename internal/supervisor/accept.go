@@ -10,14 +10,12 @@ import (
 	"time"
 )
 
-// timeouts say how long each side of the first exchange waits for the other.
 type timeouts struct {
 	report, hello, welcome time.Duration
 }
 
 var usualTimeouts = timeouts{report: 30 * time.Second, hello: 10 * time.Second, welcome: 30 * time.Second}
 
-// acceptSupervisor returns the caller that knows the token, and has not answered it yet.
 func acceptSupervisor(listener *net.TCPListener, token string, wait timeouts) (net.Conn, error) {
 	listener.SetDeadline(time.Now().Add(wait.report))
 	found := make(chan net.Conn)
@@ -86,7 +84,6 @@ func welcome(conn net.Conn) error {
 	return err
 }
 
-// awaitWelcome is the supervisor's side of welcome.
 func awaitWelcome(conn net.Conn, reader *bufio.Reader, timeout time.Duration) bool {
 	conn.SetReadDeadline(time.Now().Add(timeout))
 	defer conn.SetReadDeadline(time.Time{})

@@ -18,8 +18,6 @@ var (
 	now              = time.Now
 )
 
-// logFile is logs\sing-box.log, started anew for every VPN session and when it
-// grows past maxLogSize; keptLogs earlier ones stay, under names that end in a timestamp.
 type logFile struct {
 	path string
 

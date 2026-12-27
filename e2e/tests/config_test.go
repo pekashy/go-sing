@@ -10,9 +10,6 @@ import (
 	"time"
 )
 
-// The tests in this file are about the subscription: the URL the user types, the
-// config go-sing fetches from it, and what happens when the server misbehaves.
-
 func TestUpdateConfig(t *testing.T) {
 	s := newScenario(t, false)
 	app := s.installed(fakeConfig("old-config", nil))

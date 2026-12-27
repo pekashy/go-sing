@@ -39,8 +39,7 @@ type App struct {
 	trayMenu      *fyne.Menu
 	trayStartItem *fyne.MenuItem
 	trayStopItem  *fyne.MenuItem
-	// hidden is true while the window is closed to the tray.
-	hidden bool
+	hidden        bool
 	// closing tells the background goroutines that the window is going away.
 	closing  atomic.Bool
 	quitOnce sync.Once
@@ -60,8 +59,7 @@ func (a *App) SetVPNController(vpnController *vpn.Controller) {
 	a.vpnController = vpnController
 }
 
-// Run shows the window and returns when go-sing is quit; every value on calls
-// brings the window back, as a second start of go-sing asks for.
+// Every value on calls brings the window back, as a second start of go-sing asks for.
 func (a *App) Run(calls <-chan struct{}, letNextStart func()) {
 	a.letNextStart = letNextStart
 	a.setupUI()
@@ -195,7 +193,7 @@ func (a *App) setupSystemTray() {
 	)
 	desk.SetSystemTrayMenu(a.trayMenu)
 
-	// The toolkit ends the app when its hidden window is asked to close, as "taskkill" without /F does.
+	// The toolkit ends the app when its hidden window is asked to close, which would leave the VPN up.
 	for _, window := range a.fyneApp.Driver().AllWindows() {
 		if window.Title() == "SystrayMonitor" {
 			window.SetCloseIntercept(a.handleQuit)
@@ -292,7 +290,6 @@ func (a *App) adoptDefaultSubscription(delivery *config.DeliveryConfig) {
 	a.followSubscription(url)
 }
 
-// showSingBoxConfig brings the config view and the buttons in line with config.json.
 func (a *App) showSingBoxConfig() {
 	defer a.updateButtonStates()
 

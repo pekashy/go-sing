@@ -12,9 +12,7 @@ import (
 	"time"
 )
 
-// The tests in this file are about starting and stopping the VPN. They use the
-// stand-in sing-box, which records how it was started and does what the config
-// tells it to; the tests with the real sing-box and real traffic are in tunnel_test.go.
+// The tests in this file use the stand-in sing-box; those with the real one and real traffic are in tunnel_test.go.
 
 func samePath(a, b string) bool {
 	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
@@ -83,8 +81,7 @@ func (s *scenario) exitReason(pid int) string {
 	return string(reason)
 }
 
-// TestSingBoxIsAskedToShutDown is about how sing-box ends. A sing-box that is
-// killed has no chance to take its network device, routes and DNS settings away.
+// A sing-box that is killed has no chance to take its network device, routes and DNS settings away.
 func TestSingBoxIsAskedToShutDown(t *testing.T) {
 	ways := []struct {
 		name string
@@ -460,8 +457,7 @@ func TestBusySingBoxLogStallsNothing(t *testing.T) {
 		app.mustPress("start")
 		s.waitSingBoxRunning()
 
-		// Unhindered, the stand-in writes its lines in five seconds. If nobody reads them
-		// fast enough it blocks, and a real sing-box that blocks carries no traffic.
+		// A stand-in that nobody reads fast enough blocks on its lines, and a real sing-box that blocks carries no traffic.
 		s.eventually(fmt.Sprintf("sing-box should get its %d log lines written", lines), 40*time.Second, func() (bool, string) {
 			if ok, detail := app.responsive(); !ok {
 				t.Fatalf("while sing-box was logging heavily: %s", detail)

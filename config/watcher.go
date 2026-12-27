@@ -23,8 +23,6 @@ type Watcher struct {
 	lastError string
 }
 
-// NewConfigWatcher makes a watcher that calls onChange whenever it has saved a
-// config that differs from the one before.
 func NewConfigWatcher(fetcher *Fetcher, logger Logger, onChange func()) *Watcher {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Watcher{

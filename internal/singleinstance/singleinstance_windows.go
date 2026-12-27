@@ -1,5 +1,3 @@
-// Package singleinstance lets one go-sing run in a user's session, and lets a
-// second start call the first one's window up.
 package singleinstance
 
 import (
@@ -35,7 +33,7 @@ type Lock struct {
 
 var errHeld = errors.New("another go-sing holds the lock")
 
-// Acquire reports whether this is the only go-sing; a later one has called the first one's window up before it returns, and gets no lock.
+// A later go-sing gets no lock, and has called the first one's window up when Acquire returns.
 func Acquire() (first bool, lock *Lock, err error) {
 	attributes, err := sharedWithTheSession()
 	if err != nil {
@@ -114,7 +112,6 @@ func (l *Lock) listen() {
 	}
 }
 
-// Calls receives a value whenever another go-sing is started.
 func (l *Lock) Calls() <-chan struct{} {
 	if l == nil {
 		return nil

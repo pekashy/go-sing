@@ -1,9 +1,6 @@
 //go:build windows
 
-// fakebox stands in for sing-box.exe in the end-to-end tests that are about how
-// go-sing runs its child process and not about the tunnel. It accepts sing-box's
-// command line, records how it was launched, and then follows a script taken
-// from the "fakebox" object of the config file it is given.
+// fakebox stands in for sing-box.exe where a test is about how go-sing runs its child process: it records how it was launched and follows the script in the "fakebox" object of its config.
 package main
 
 import (
@@ -146,8 +143,7 @@ func main() {
 	}
 }
 
-// flood imitates a busy sing-box log. Its progress file lets a test see whether
-// the writes keep going or have blocked on a pipe nobody reads.
+// flood's progress file lets a test see whether the writes keep going or have blocked on a pipe that nobody reads.
 func flood(recordDir string, plan script, done *atomic.Bool) {
 	perSecond := plan.FloodPerSec
 	if perSecond <= 0 {

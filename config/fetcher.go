@@ -194,8 +194,6 @@ func (f *Fetcher) SetSubscriptionURL(url string) error {
 	return err
 }
 
-// AdoptDefaultSubscriptionURL saves url as the subscription if none is saved,
-// and reports whether it did.
 func (f *Fetcher) AdoptDefaultSubscriptionURL(url string) (bool, error) {
 	if url == "" {
 		return false, nil

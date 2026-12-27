@@ -19,7 +19,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Session is one run of sing-box under a supervisor, seen from go-sing.
 type Session struct {
 	conn      net.Conn
 	events    chan Event
@@ -116,7 +115,7 @@ func launch(ctx context.Context, exe string) (*Session, error) {
 	}
 }
 
-// startSupervisor returns a channel that is closed when the supervisor's process ends.
+// startSupervisor is a variable so that a test can play Windows' prompt; its channel is closed when the supervisor's process ends.
 var startSupervisor = func(exe, address, token string) (<-chan struct{}, error) {
 	gone := make(chan struct{})
 	if elevation.IsElevated() {
@@ -169,13 +168,12 @@ func (s *Session) deliver(event Event) bool {
 	}
 }
 
-// Events delivers the supervisor's messages and is closed after the last one,
-// which is MsgExited, MsgError or EventLost.
+// Events is closed after the last message, which is MsgExited, MsgError or EventLost.
 func (s *Session) Events() <-chan Event {
 	return s.events
 }
 
-// Stop asks the supervisor to end sing-box; MsgExited follows.
+// Stop is answered with MsgExited.
 func (s *Session) Stop() {
 	s.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	s.conn.Write([]byte(Encode(MsgStop, "")))

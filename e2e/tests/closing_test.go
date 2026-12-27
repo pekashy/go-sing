@@ -11,9 +11,6 @@ import (
 	"time"
 )
 
-// The tests in this file are about the ways go-sing's window and go-sing itself
-// can go away: the close button, the two Quit commands, and being killed.
-
 func TestCloseButtonHidesTheWindow(t *testing.T) {
 	modes(t, func(t *testing.T, elevated bool) {
 		s := newScenario(t, elevated)

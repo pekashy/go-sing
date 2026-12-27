@@ -1,9 +1,8 @@
 name: e2e
 
-# Runs the end-to-end tests of go-sing in a Windows virtual machine on the runner.
-# How the machine's disk image is built, and what of it the cache of GitHub Actions
-# keeps between runs, is described under "The Windows image" and "In GitHub
-# Actions" in e2e/README.md.
+# Runs the end-to-end tests of go-sing in a Windows virtual machine on the runner;
+# e2e/README.md says how the machine's disk image is built ("The Windows image") and
+# what of it the cache of GitHub Actions keeps between runs ("In GitHub Actions").
 on:
   workflow_dispatch:
   push:

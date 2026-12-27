@@ -125,8 +125,7 @@ func TestTunnelSurvivesManyConnections(t *testing.T) {
 		ts.app.waitRunning()
 		ts.waitTrafficFlows()
 
-		// sing-box writes log lines for every connection. If go-sing reads them too
-		// slowly, sing-box blocks on writing them and stops carrying traffic.
+		// If go-sing reads sing-box's log lines too slowly, sing-box blocks on writing them and stops carrying traffic.
 		const requests = 250
 		limit := scaled(120 * time.Second)
 		started := time.Now()

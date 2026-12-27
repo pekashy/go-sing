@@ -95,7 +95,6 @@ func recordExit(code int) {
 // testLimit is several times what the slowest test takes; one that runs longer is stuck.
 const testLimit = 10 * time.Minute
 
-// exitStuck is the exit code of a run that a stuck test cut short.
 const exitStuck = 3
 
 // endRunIfStuck keeps one test that never returns from holding up the run for hours.
@@ -184,8 +183,7 @@ func scaled(duration time.Duration) time.Duration {
 	return time.Duration(float64(duration) * *flagScale)
 }
 
-// hostLink reaches a helper outside the virtual machine. Only real key presses get
-// past the UAC prompt, and only a screenshot of the whole screen shows it.
+// hostLink reaches a helper outside the virtual machine: only real key presses get past the UAC prompt, and only a screenshot of the whole screen shows it.
 type hostLink struct {
 	url    string
 	client *http.Client
@@ -229,14 +227,13 @@ const (
 // scenario is one test's world: a folder with go-sing in it, and the servers that
 // go-sing will find when it looks for its delivery config and its subscription.
 type scenario struct {
-	t       *testing.T
-	admin   bool
-	name    string
-	home    string
-	dir     string
-	dataDir string
-	content *ContentServer
-	// deliveryURL is where go-sing is told to look for its delivery config.
+	t           *testing.T
+	admin       bool
+	name        string
+	home        string
+	dir         string
+	dataDir     string
+	content     *ContentServer
 	deliveryURL string
 	app         *App
 }
@@ -324,8 +321,6 @@ func placeFile(source, target string) error {
 	return err
 }
 
-// killLeftovers ends whatever an earlier test may have left running, and waits
-// until go-sing's single-instance lock is free again.
 func killLeftovers(t *testing.T) {
 	t.Helper()
 	deadline := time.Now().Add(scaled(20 * time.Second))
@@ -414,8 +409,6 @@ func withoutThreadReports(stderr string) string {
 	return strings.Join(kept, "\n")
 }
 
-// eventually polls until the check holds, and fails the test with the check's last
-// explanation when it does not hold in time.
 func (s *scenario) eventually(what string, timeout time.Duration, check func() (bool, string)) {
 	s.t.Helper()
 	if detail, ok := s.wait(timeout, check); !ok {
@@ -437,7 +430,6 @@ func (s *scenario) wait(timeout time.Duration, check func() (bool, string)) (str
 	}
 }
 
-// throughout fails the test if the check stops holding at any moment of the period.
 func (s *scenario) throughout(what string, period time.Duration, check func() (bool, string)) {
 	s.t.Helper()
 	deadline := time.Now().Add(scaled(period))
@@ -449,8 +441,6 @@ func (s *scenario) throughout(what string, period time.Duration, check func() (b
 	}
 }
 
-// release publishes a sing-box build on the content server and returns the
-// delivery config that points at it.
 func (s *scenario) release(version string, exe []byte) Delivery {
 	inArchive := "sing-box-" + version + "-windows-amd64/" + singBoxExe
 	archive := "/release/sing-box-" + version + ".zip"
@@ -530,9 +520,7 @@ func (s *scenario) installedWith(exe []byte, config string) *App {
 	return app
 }
 
-// fakeConfig is a config for the stand-in sing-box; marker makes it recognisable
-// and script says how the stand-in should behave. The log section is what makes
-// it pass for a sing-box config.
+// fakeConfig scripts the stand-in sing-box; its log section is what makes it pass for a sing-box config.
 func fakeConfig(marker string, script map[string]any) string {
 	document := map[string]any{"marker": marker, "log": map[string]any{"level": "info"}}
 	if script != nil {
@@ -557,7 +545,6 @@ type launchRecord struct {
 	ExeSize        int64    `json:"exe_size"`
 }
 
-// launches reads what every start of the stand-in sing-box wrote about itself.
 func (s *scenario) launches() []launchRecord {
 	files, _ := filepath.Glob(filepath.Join(s.dataDir, "fakebox", "*.json"))
 	var records []launchRecord
@@ -570,8 +557,6 @@ func (s *scenario) launches() []launchRecord {
 	return records
 }
 
-// singBoxes lists the running sing-box processes that were started from this
-// scenario's folder.
 func (s *scenario) singBoxes() []Process {
 	s.t.Helper()
 	return processesAt(s.t, filepath.Join(s.dataDir, singBoxExe))
@@ -632,7 +617,6 @@ func (s *scenario) waitNoSingBox(why string) {
 	})
 }
 
-// App is one running go-sing.
 type App struct {
 	s          *scenario
 	PID        uint32
@@ -657,7 +641,6 @@ type TrayItem struct {
 	Enabled bool   `json:"enabled"`
 }
 
-// State is what go-sing shows: its buttons, its tray menu, and its three texts.
 type State struct {
 	Buttons []Button   `json:"buttons"`
 	Tray    []TrayItem `json:"tray"`
@@ -749,7 +732,6 @@ func (a *App) Stderr() string {
 	return string(data)
 }
 
-// crash returns what the Go runtime printed if go-sing died of a runtime error.
 func (a *App) crash() string {
 	stderr := a.Stderr()
 	for _, marker := range []string{"fatal error: ", "panic: "} {
@@ -760,7 +742,6 @@ func (a *App) crash() string {
 	return ""
 }
 
-// exitReason describes how a go-sing that is no longer running ended.
 func (a *App) exitReason() string {
 	result, _ := a.spawner.Wait(a.PID, 0)
 	reason := fmt.Sprintf("it exited with code %d", result.Code)
@@ -797,8 +778,7 @@ func (a *App) post(path string, query url.Values, body string) (int, error) {
 	return response.StatusCode, nil
 }
 
-// press clicks a button of the window; it reports false when the button is
-// disabled, as a click on it would then do nothing.
+// press reports false when the button is disabled, as a click on it would then do nothing.
 func (a *App) press(button string) bool {
 	a.s.t.Helper()
 	query := url.Values{"text": {button}}
@@ -822,7 +802,7 @@ func (a *App) mustPress(button string) {
 	}
 }
 
-// choose picks an item of the tray icon's menu; false means the item is greyed out.
+// choose reports false when the tray menu's item is greyed out.
 func (a *App) choose(item string) bool {
 	a.s.t.Helper()
 	status, err := a.post("/tray", url.Values{"label": {item}}, "")
@@ -868,7 +848,6 @@ func (a *App) waitForState(what string, timeout time.Duration, check func(State)
 	return last
 }
 
-// waitForStart waits until the Start button reads as given and is enabled or not.
 func (a *App) waitForStart(label string, enabled bool) State {
 	a.s.t.Helper()
 	return a.waitForState(fmt.Sprintf("the Start button should read %q, enabled=%v", label, enabled), 60*time.Second,
@@ -890,7 +869,6 @@ func (a *App) waitRunning() State {
 	})
 }
 
-// waitStopped waits until the window shows the VPN as stopped: Start enabled, Stop not.
 func (a *App) waitStopped() State {
 	a.s.t.Helper()
 	return a.waitForState("the window should show the VPN as stopped", 20*time.Second, func(state State) (bool, string) {
@@ -930,7 +908,6 @@ func (a *App) logs() string {
 	return state.Logs
 }
 
-// window finds go-sing's main window.
 func (a *App) window() (Window, bool) {
 	windows, err := admin.Windows()
 	if err != nil {
@@ -958,7 +935,6 @@ func (a *App) waitWindow(visible bool, timeout time.Duration) Window {
 	return found
 }
 
-// responsive tells whether the window still reacts, the opposite of "Not responding".
 func (a *App) responsive() (bool, string) {
 	window, ok := a.window()
 	if !ok {
@@ -982,7 +958,6 @@ func (a *App) running() bool {
 	return err == nil && !result.Exited
 }
 
-// waitExit waits for go-sing to end and returns its exit code.
 func (a *App) waitExit(timeout time.Duration) int {
 	a.s.t.Helper()
 	result, err := a.spawner.Wait(a.PID, scaled(timeout))
@@ -1003,9 +978,7 @@ func (a *App) kill() {
 	a.spawner.Wait(a.PID, scaled(10*time.Second))
 }
 
-// modes runs a test twice: with go-sing started normally, where it must ask Windows
-// to elevate sing-box, and with go-sing itself run as administrator, where it
-// starts sing-box directly. The two are separate code paths in go-sing.
+// modes runs a test with go-sing started normally, where it must ask Windows to elevate sing-box, and with go-sing run as administrator: the two are separate code paths.
 func modes(t *testing.T, test func(t *testing.T, elevated bool)) {
 	t.Run("user", func(t *testing.T) { test(t, false) })
 	t.Run("admin", func(t *testing.T) { test(t, true) })

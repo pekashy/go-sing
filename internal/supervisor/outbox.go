@@ -4,9 +4,7 @@ import "sync"
 
 const outboxCapacity = 2000
 
-// outbox holds the lines that go-sing has not taken yet, and drops the oldest
-// when go-sing reads too slowly: a sing-box that has to wait with its log output
-// stops carrying traffic.
+// outbox drops its oldest lines when go-sing reads too slowly: a sing-box that has to wait with its log output stops carrying traffic.
 type outbox struct {
 	mu      sync.Mutex
 	lines   []string
@@ -45,8 +43,7 @@ func (o *outbox) signal() {
 	}
 }
 
-// take waits until there are lines or the outbox is closed, and returns the
-// lines together with the number of lines that were dropped before them.
+// take also returns how many lines were dropped before the ones it returns.
 func (o *outbox) take() (lines []string, skipped int, more bool) {
 	for {
 		o.mu.Lock()
