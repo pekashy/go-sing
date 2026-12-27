@@ -219,14 +219,9 @@ provision() {
     vm_wait_ssh "$boot_timeout" || die "Windows did not answer on SSH within ${boot_timeout}s"
 
     log "applying the test machine's settings"
-    vm_ssh 'New-Item -ItemType Directory -Force C:\provision | Out-Null'
-    # On a slow machine the logon script of an earlier build can still hold its file open.
-    local try
-    for try in 1 2 3 4 5 6; do
-        vm_scp_to "$VM_LIB_DIR/provision.ps1" "$VM_LIB_DIR/set-display.ps1" 'C:/provision/' && break
-        [ "$try" -lt 6 ] || die "the provisioning scripts could not be copied to the VM"
-        sleep 20
-    done
+    # A copy that an earlier build left behind can be read-only, and scp cannot replace such a file.
+    vm_ssh 'New-Item -ItemType Directory -Force C:\provision | Out-Null; Remove-Item -Force C:\provision\provision.ps1, C:\provision\set-display.ps1 -ErrorAction SilentlyContinue'
+    vm_scp_to "$VM_LIB_DIR/provision.ps1" "$VM_LIB_DIR/set-display.ps1" 'C:/provision/'
     vm_ssh 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\provision\provision.ps1' >&2 \
         || die "provisioning failed (see the output above)"
 
