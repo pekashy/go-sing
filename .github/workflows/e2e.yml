@@ -115,6 +115,12 @@ jobs:
             [ -f "$3" ] || return 0
             echo "::$1 title=$2::$(tail -n "$4" "$3" | python3 -c 'import sys; print(sys.stdin.read().replace("%", "%25").replace("\r", "").replace("\n", "%0A"))')"
           }
+          failed() { # failed <test.json>: what each failed test expected, where it can be read without the log
+            python3 e2e/vm/summary.py --failures "$1" > "$RUNNER_TEMP/failures.txt" || return 0
+            [ -s "$RUNNER_TEMP/failures.txt" ] || return 0
+            { echo '```'; cat "$RUNNER_TEMP/failures.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            annotate error "${{ matrix.target }} failed tests" "$RUNNER_TEMP/failures.txt" 100
+          }
           # What Windows makes of the machine depends on the runner's processor, which differs from run to run.
           echo "::notice title=${{ matrix.target }} runner::$(awk -F': ' '/^model name/ { print $2; exit }' /proc/cpuinfo), $(uname -sr), $(qemu-system-x86_64 --version | sed -n 1p)"
           # A second try that went well would otherwise leave what the first one's screen said in the log only.
@@ -127,12 +133,14 @@ jobs:
           if [ -n "$results" ] && [ -f "$results/summary.txt" ]; then
             { echo '```'; cat "$results/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             annotate notice "${{ matrix.target }} test results" "$results/summary.txt" 60
+            failed "$results/test.json"
           elif [ -f "$RUNNER_TEMP/tests.log" ]; then
             echo 'The test run was cut off.' >> "$GITHUB_STEP_SUMMARY"
             if [ -n "$results" ] && [ -s "$results/test.json" ]; then
               python3 e2e/vm/summary.py "$results/test.json" > "$RUNNER_TEMP/so-far.txt"
               { echo '```'; cat "$RUNNER_TEMP/so-far.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
               annotate notice "${{ matrix.target }} results before the run was cut off" "$RUNNER_TEMP/so-far.txt" 60
+              failed "$results/test.json"
             fi
             annotate error "${{ matrix.target }} test run" "$RUNNER_TEMP/tests.log" 25
           else
