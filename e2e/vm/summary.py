@@ -49,10 +49,11 @@ def summarise(results, restarts, stopped, notes=()):
     for action in ("fail", "skip"):
         for name in sorted(n for n, a in leaves.items() if a == action):
             print(f"{action.upper():5} {name}")
+    # A failed test's report has its notes already.
+    notes = [(name, note) for name, note in notes if leaves.get(name) == "pass"]
     for name, note in notes:
-        # A failed test's report has its notes already.
-        if leaves.get(name) == "pass":
-            print(f"NOTE  {name}: {note[:400]}")
+        # Together the notes stay short enough for the counts below them to fit into an annotation.
+        print(f"NOTE  {name}: {note[:max(300, 2400 // len(notes))]}")
     for reason in restarts:
         print(f"FRESH MACHINE  {reason}")
     for reason in stopped:
