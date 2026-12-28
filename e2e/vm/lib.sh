@@ -329,11 +329,18 @@ vm_stop() {
     rm -f "$PID_FILE" "$QMP_SOCK"
 }
 
-# A Windows that does not come up says why on its screen only, so the log gets the words and a file gets the picture.
-vm_screen_text() { # vm_screen_text <file.png>
+# A Windows that does not come up or stops answering cannot be asked why, so the log gets what QEMU and the screen say.
+vm_diagnose() { # vm_diagnose <file.png>
     mkdir -p "$(dirname "$1")"
-    local qemu; qemu="$("qemu-system-$QEMU_ARCH" --version)"
-    log "this host: $(host_cpu_model), $(uname -sr), ${qemu%%$'\n'*}"
+    local qemu banner; qemu="$("qemu-system-$QEMU_ARCH" --version)"
+    log "this host: $(host_cpu_model), $(uname -sr), ${qemu%%$'\n'*}, $(df -h "$VM_DIR" | awk 'NR == 2 { print $4 }') free for the VM's files"
+    log "QEMU says of the machine: $(vm_qmp status 2>&1 | tail -n 1 || true)"
+    banner="$( (exec 3<>"/dev/tcp/127.0.0.1/$SSH_PORT" && read -r -t 5 line <&3 && printf '%s' "$line") 2>/dev/null || true)"
+    log "its SSH port answers with: ${banner:-nothing}"
+    if [ -s "$RUN_DIR/qemu.log" ]; then
+        log "the end of what QEMU wrote:"
+        awk '!seen[$0]++' "$RUN_DIR/qemu.log" | tail -n 4 >&2
+    fi
     if ! vm_qmp screendump "$1" >/dev/null 2>&1; then
         log "the VM gave no picture of its screen"
         return 0

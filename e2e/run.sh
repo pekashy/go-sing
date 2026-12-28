@@ -163,8 +163,8 @@ run_part() {
             "")
                 vm_running || die "the VM stopped while the tests ran"
                 if [ $((SECONDS - last_answer)) -gt "$silence_limit" ]; then
-                    curl -fsS -o /dev/null "http://127.0.0.1:$agent_port/screenshot?name=vm-does-not-answer" || true
-                    die "the VM has not answered for $silence_limit seconds (its screen: $results/screens/vm-does-not-answer.png)"
+                    vm_diagnose "$results/screens/vm-does-not-answer.png"
+                    die "the VM has not answered for $silence_limit seconds"
                 fi
                 ;;
             died)

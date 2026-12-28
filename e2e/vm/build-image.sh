@@ -77,7 +77,7 @@ wait_for_file() { # wait_for_file <path on the VM> <timeout>: prints the file's 
 }
 
 screen_text() { # screen_text <what to call the picture>
-    vm_screen_text "$VM_DIR/results/image-build/$TARGET-screen-$1.png"
+    vm_diagnose "$VM_DIR/results/image-build/$TARGET-screen-$1.png"
 }
 
 # --- layer 1: Windows -----------------------------------------------------------------

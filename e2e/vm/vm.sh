@@ -43,7 +43,7 @@ case "$action" in
             vm_start "$RUN_DIR/disk.qcow2" "$RUN_DIR/vars.fd"
             boot_timeout=600
             [ "$QEMU_ACCEL" = tcg ] && boot_timeout=3600
-            vm_wait_ssh "$boot_timeout" || { vm_screen_text "$RUN_DIR/did-not-boot.png"; vm_kill; die "the VM did not answer on SSH within ${boot_timeout}s"; }
+            vm_wait_ssh "$boot_timeout" || { vm_diagnose "$RUN_DIR/did-not-boot.png"; vm_kill; die "the VM did not answer on SSH within ${boot_timeout}s"; }
         fi
         log "$VM_NAME is up"
         ;;

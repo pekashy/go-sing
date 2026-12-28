@@ -195,8 +195,10 @@ wait for it to 15 seconds, `-e2e.spoil=after:<test>` makes the test program act
 as if that test had left such a process, and `-e2e.spoil=before:<test>` as if one
 were found when that test starts.
 
-`run.sh` ends a run when the VM has stopped, or has not answered for ten minutes,
-and saves the VM's screen as `screens/vm-does-not-answer.png`.
+`run.sh` ends a run when the VM has stopped, or has not answered for ten minutes.
+It then writes into the log what QEMU says of the machine, whether its SSH port
+still answers and what its screen reads, and keeps the screen as
+`screens/vm-does-not-answer.png`.
 
 ## A film and a picture of every test
 
@@ -251,15 +253,18 @@ The run's page shows the summary of each job and, for every failed test, the
 first lines that it wrote, which say what it expected (`summary.py --failures`);
 the whole log and the screenshots are in the job's uploaded results.
 
-A Windows that does not come up says why on its screen only. So wherever the
-scripts give up waiting for it (an installation that has not finished after 40
-minutes, a boot that does not answer on SSH), they write into the log what the
-VM's screen says, as far as `tesseract` can read it, together with the host's
-processor, kernel and QEMU version, and they keep the picture: `build-image.sh`
-as `results/image-build/<target>-screen-<what>.png`, which the workflow uploads
-with the results, and `vm.sh up` as `did-not-boot.png` in the VM's folder under
-`run/`. An installation is then tried once more, and the workflow shows what the
-first try's screen said as a warning on the run's page.
+A Windows that does not come up, or that stops answering, cannot be asked why. So
+wherever the scripts give up waiting for it (an installation that has not
+finished after 40 minutes, a boot that does not answer on SSH, a test run in
+which the VM falls silent), they write into the log what the VM's screen says, as
+far as `tesseract` can read it, together with the host's processor, kernel, QEMU
+version and free disk space, the state that QEMU reports for the machine, the end
+of what QEMU itself wrote, and whether the SSH port still answers. They keep the
+picture: `build-image.sh` as `results/image-build/<target>-screen-<what>.png` and
+`run.sh` as `screens/vm-does-not-answer.png`, which the workflow uploads with the
+results, and `vm.sh up` as `did-not-boot.png` in the VM's folder under `run/`. An
+installation is then tried once more, and the workflow shows what the first
+try's screen said as a warning on the run's page.
 
 A Windows image is never uploaded as a workflow artifact or a release file: unlike
 the cache, those can be downloaded by other people, and Microsoft's licence does

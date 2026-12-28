@@ -142,7 +142,7 @@ jobs:
               annotate notice "${{ matrix.target }} results before the run was cut off" "$RUNNER_TEMP/so-far.txt" 60
               failed "$results/test.json"
             fi
-            annotate error "${{ matrix.target }} test run" "$RUNNER_TEMP/tests.log" 25
+            annotate error "${{ matrix.target }} test run" "$RUNNER_TEMP/tests.log" 40
           else
             echo 'The test machine was not built.' >> "$GITHUB_STEP_SUMMARY"
             annotate error "${{ matrix.target }} image build" "$RUNNER_TEMP/build-image.log" 45
