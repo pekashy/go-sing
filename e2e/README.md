@@ -49,6 +49,9 @@ At full speed the VM has the host's own processor. On an AMD host, QEMU before
 UNSUPPORTED PROCESSOR, as it did on GitHub's runners with AMD EPYC processors and
 QEMU 8.2. So on an AMD host the VM gets the host's processor without that bit
 (`vm_hardware` in `vm/lib.sh`), which is what QEMU does by itself from 10.1 on.
+A generic processor is no way round it: with `qemu64` and the flags of
+x86-64-v3, Windows 11 installed, but in each of three runs the VM stopped
+answering between 6 and 18 minutes into the tests.
 
 Pass the target as the first argument of either script: `e2e/run.sh win10-x64`.
 
