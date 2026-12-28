@@ -389,8 +389,10 @@ func TestArchiveThatIsOfNoUse(t *testing.T) {
 			r.runInstaller()
 
 			eventually(t, "the installer should come back to the delivery config", func() bool { return d.count("/delivery") >= 5 })
-			if fetched := d.count("/archive"); fetched != 1 {
-				t.Errorf("an archive that is of no use was fetched %d times, want once; the log:\n%s", fetched, r.log.all())
+			// A fetch that broke off for another reason, such as a file that a virus scanner holds, is rightly made again.
+			brokenOff := r.log.count("Error ") - r.log.count(test.logged)
+			if fetched := d.count("/archive"); fetched != 1+brokenOff {
+				t.Errorf("an archive that is of no use was fetched %d times, want %d; the log:\n%s", fetched, 1+brokenOff, r.log.all())
 			}
 			if r.log.count(test.logged) != 1 {
 				t.Errorf("want one line with %q; the log:\n%s", test.logged, r.log.all())
