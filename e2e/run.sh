@@ -82,8 +82,15 @@ fi
 
 agent_pid=""
 tail_pid=""
+stop_follower() {
+    # A follower that has ended by itself has left its number to whatever process got it next.
+    if [ -n "$tail_pid" ] && jobs -pr | grep -qx "$tail_pid"; then
+        kill_tree "$tail_pid"
+    fi
+    tail_pid=""
+}
 cleanup() {
-    [ -n "$tail_pid" ] && kill_tree "$tail_pid" || true
+    stop_follower
     if [ -n "$agent_pid" ]; then
         kill "$agent_pid" 2>/dev/null || true
         # It closes a film that is still rolling, for which the VM has to be there.
@@ -163,7 +170,7 @@ run_part() {
                 last_answer=$SECONDS
                 ;;
             "")
-                vm_running || die "the VM stopped while the tests ran"
+                vm_running || { vm_last_words; die "the VM stopped while the tests ran"; }
                 if [ $((SECONDS - last_answer)) -gt "$silence_limit" ]; then
                     vm_diagnose "$results/screens/vm-does-not-answer.png"
                     die "the VM has not answered for $silence_limit seconds"
@@ -179,8 +186,7 @@ run_part() {
                 ;;
         esac
     done
-    kill_tree "$tail_pid"
-    tail_pid=""
+    stop_follower
 
     rm -f "$results/part.log"
     vm_scp_from 'C:/e2e/results/test.log' "$results/part.log" || true

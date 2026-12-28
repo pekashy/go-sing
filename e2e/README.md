@@ -286,7 +286,9 @@ picture: `build-image.sh` as `results/image-build/<target>-screen-<what>.png` an
 `run.sh` as `screens/vm-does-not-answer.png`, which the workflow uploads with the
 results, and `vm.sh up` as `did-not-boot.png` in the VM's folder under `run/`. An
 installation is then tried once more, and the workflow shows what the first
-try's screen said as a warning on the run's page.
+try's screen said as a warning on the run's page. A VM whose process has ended
+in the middle of a test run has no screen to read, so of that one the log gets
+the end of what QEMU wrote.
 
 A Windows image is never uploaded as a workflow artifact or a release file: unlike
 the cache, those can be downloaded by other people, and Microsoft's licence does

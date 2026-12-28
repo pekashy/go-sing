@@ -341,25 +341,31 @@ vm_stop() {
     rm -f "$PID_FILE" "$QMP_SOCK"
 }
 
+vm_last_words() {
+    [ -s "$RUN_DIR/qemu.log" ] || return 0
+    log "the end of what QEMU wrote:"
+    # QEMU repeats some lines thousands of times on end.
+    uniq "$RUN_DIR/qemu.log" | tail -n 4 >&2
+}
+
 # A Windows that does not come up or stops answering cannot be asked why, so the log gets what QEMU and the screen say.
 vm_diagnose() { # vm_diagnose <file.png>
     mkdir -p "$(dirname "$1")"
-    local qemu banner; qemu="$("qemu-system-$QEMU_ARCH" --version)"
+    # QEMU writes the picture, and a path that is not absolute would start at the folder that QEMU was started in.
+    local qemu banner picture; picture="$(cd "$(dirname "$1")" && pwd)/${1##*/}"
+    qemu="$("qemu-system-$QEMU_ARCH" --version)"
     log "this host: $(host_cpu_model), $(uname -sr), ${qemu%%$'\n'*}, $(df -h "$VM_DIR" | awk 'NR == 2 { print $4 }') free for the VM's files"
     log "QEMU says of the machine: $(vm_qmp status 2>&1 | tail -n 1 || true)"
-    banner="$( (exec 3<>"/dev/tcp/127.0.0.1/$SSH_PORT" && read -r -t 5 line <&3 && printf '%s' "$line") 2>/dev/null || true)"
+    banner="$( (exec 3<>"/dev/tcp/127.0.0.1/$SSH_PORT" && read -r -t 5 line <&3 && printf '%s' "${line%$'\r'}") 2>/dev/null || true)"
     log "its SSH port answers with: ${banner:-nothing}"
-    if [ -s "$RUN_DIR/qemu.log" ]; then
-        log "the end of what QEMU wrote:"
-        awk '!seen[$0]++' "$RUN_DIR/qemu.log" | tail -n 4 >&2
-    fi
-    if ! vm_qmp screendump "$1" >/dev/null 2>&1; then
+    vm_last_words
+    if ! vm_qmp screendump "$picture" >/dev/null 2>&1; then
         log "the VM gave no picture of its screen"
         return 0
     fi
-    log "the VM's screen is kept as $1; it reads:"
+    log "the VM's screen is kept as $picture; it reads:"
     if command -v tesseract >/dev/null; then
-        tesseract "$1" - 2>/dev/null | grep -v '^[[:space:]]*$' | head -12 >&2 || true
+        tesseract "$picture" - 2>/dev/null | grep -v '^[[:space:]]*$' | head -12 >&2 || true
     else
         log "(tesseract is not installed, so its words are not here)"
     fi

@@ -76,7 +76,7 @@ wait_for_file() { # wait_for_file <path on the VM> <timeout>: prints the file's 
     done
 }
 
-screen_text() { # screen_text <what to call the picture>
+diagnose() { # diagnose <what to call the picture of the screen>
     vm_diagnose "$VM_DIR/results/image-build/$TARGET-screen-$1.png"
 }
 
@@ -190,7 +190,7 @@ install_windows() {
             break
         fi
         log "Windows is not installed after $(( ($(date +%s) - start) / 60 )) min"
-        screen_text "attempt-$attempt"
+        diagnose "attempt-$attempt"
         vm_kill
         [ "$attempt" = 1 ] || die "the installation did not finish, twice"
         log "installing once more"
@@ -218,7 +218,7 @@ provision() {
 
     local start; start="$(date +%s)"
     vm_start "$IMAGE_DIR/base.qcow2" "$IMAGE_DIR/vars.fd"
-    vm_wait_ssh "$boot_timeout" || { screen_text settings-boot; die "Windows did not answer on SSH within ${boot_timeout}s"; }
+    vm_wait_ssh "$boot_timeout" || { diagnose settings-boot; die "Windows did not answer on SSH within ${boot_timeout}s"; }
 
     log "applying the test machine's settings"
     # A copy that an earlier build left behind can be read-only, and scp cannot replace such a file.
@@ -234,7 +234,7 @@ provision() {
     sleep 20
     local display
     display="$(wait_for_file 'C:\provision\display.txt' "$boot_timeout")" \
-        || { screen_text display-reboot; die "Windows did not come back from the reboot for the display mode (it had ${boot_timeout}s)"; }
+        || { diagnose display-reboot; die "Windows did not come back from the reboot for the display mode (it had ${boot_timeout}s)"; }
     [ "$display" = ok ] || die "the display mode was not applied: $display"
 
     vm_stop 300
@@ -251,7 +251,7 @@ save_running() {
     local start; start="$(date +%s)"
     # Booted with the network a test run has, so that Windows is saved in the state it will be used in.
     VM_NET_OPTS="" vm_start "$IMAGE_DIR/live.qcow2" "$IMAGE_DIR/live.vars.fd"
-    vm_wait_ssh "$boot_timeout" || { screen_text saved-machine-boot; die "Windows did not answer on SSH within ${boot_timeout}s"; }
+    vm_wait_ssh "$boot_timeout" || { diagnose saved-machine-boot; die "Windows did not answer on SSH within ${boot_timeout}s"; }
     local settle=30
     [ "$QEMU_ACCEL" = tcg ] && settle=240
     log "letting the desktop settle for ${GOSING_VM_SETTLE:-$settle}s"
