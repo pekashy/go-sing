@@ -39,9 +39,9 @@ jobs:
       # A job boots its machine once unless a test hangs, so saving a running machine would cost more than it saves.
       GOSING_VM_LIVE: '0'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -70,7 +70,7 @@ jobs:
       - name: Take the Windows layer from the cache
         id: cache
         if: matrix.cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ${{ env.GOSING_VM_DIR }}/images/${{ matrix.target }}/windows.*
@@ -93,7 +93,7 @@ jobs:
       # Saved before the tests run, so that a failing test does not cost the next run an installation.
       - name: Put the Windows layer into the cache
         if: matrix.cache && steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ${{ env.GOSING_VM_DIR }}/images/${{ matrix.target }}/windows.*
@@ -142,7 +142,7 @@ jobs:
 
       - name: Keep the log and the screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-${{ matrix.target }}
           path: ${{ env.GOSING_VM_DIR }}/results
