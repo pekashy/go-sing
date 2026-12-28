@@ -230,14 +230,14 @@ func (s *scenario) endRunIfStuck() {
 	})
 }
 
-// endRunOnSpoiledMachine keeps a process that cannot be ended from failing every test that follows.
+// endRunOnSpoiledMachine keeps what a test left and nothing can remove from failing every test that follows.
 func (s *scenario) endRunOnSpoiledMachine(left string, byThisTest bool) {
 	host.screenshot(s.name + "__spoiled")
 	if byThisTest {
 		fmt.Printf("    %s cannot be ended after %s, so the run stops here\n", left, s.t.Name())
 		printResult(fmt.Sprintf("--- FAIL: %s (%.2fs)", s.t.Name(), time.Since(s.started).Seconds()))
 	} else {
-		fmt.Printf("    an earlier test left %s, which cannot be ended, so the run stops before %s\n", left, s.t.Name())
+		fmt.Printf("    an earlier test left %s, which does not go away, so the run stops before %s\n", left, s.t.Name())
 	}
 	printResult("FAIL")
 	recordExit(exitSpoiled)

@@ -193,7 +193,9 @@ stack of every goroutine to the log, counts the test as failed and ends with exi
 code 3. A test can also leave a process that nothing can end, which would fail
 every test after it: that test counts as failed too, and the test program ends
 with exit code 4. When such a process is found only as the next test starts,
-nothing says which test left it, and no test counts as failed for it. In all
+nothing says which test left it, and no test counts as failed for it; the same
+goes for the tunnel's network device, which a sing-box that was ended by force
+gives up a while later, when a tunnel test still finds it after 90 seconds. In all
 these cases `run.sh` starts a fresh machine and runs the tests that have no
 result yet, so such a test costs only itself. The log and the summary then cover
 every part of the run, the summary says under `FRESH MACHINE` why each one was
