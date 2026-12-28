@@ -153,17 +153,21 @@ the endpoint stands for something a user can do.
   them only by travelling through sing-box, which is how the tests know that the
   VPN carries traffic.
 
-  Each of these requests has a connection of its own, and the test program closes
-  it before the web site does (`fetchFrom`). The order matters. sing-box's network
-  stack (`stack: gvisor`) keeps a connection that it was the first to close for
-  one more minute, and in that minute it drops a new connection from the same
-  port to the same address without an answer, so the request fails after the 21
-  seconds that Windows waits. Windows gives a port out again at once when the
-  other side was the first to close, and although it takes port numbers in turn,
-  its numbering jumps several times in the first seconds after the tunnel's
-  device has appeared, so that a little later it walks through ports that it used
-  a moment ago. A port whose connection the program closed first is one that
-  Windows itself keeps back for two minutes.
+  Each of these requests has a connection of its own, and the test program
+  closes it before the web site does (`fetchFrom`). The order matters.
+  sing-box's network stack (`stack: gvisor`) keeps a connection that it was the
+  first to close for one more minute, and in that minute it drops a new
+  connection from the same port to the same address without an answer, so the
+  request fails when its time is up, or after the 21 seconds that Windows waits.
+  Windows gives a port out again at once when the other side was the first to
+  close, and although it takes port numbers in turn, its numbering jumps several
+  times in the first seconds after the tunnel's device has appeared, so that a
+  little later it walks through ports that it used a moment ago. A port whose
+  connection the program closed first is one that Windows itself keeps back for
+  two minutes. So no test meets the lost connection any more, but a program of
+  the user's that lets the far side close first still can: it is a limit of a
+  profile with this stack, and sing-box's `mixed` and `system` stacks answered
+  such a connection at once when they were tried.
 
   sing-box does not wait for Windows to finish the network device that it has
   just made. On Windows 11 in GitHub Actions it once set the device up too early
