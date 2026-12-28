@@ -58,7 +58,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            qemu-system-x86 qemu-utils ovmf wimtools xorriso libarchive-tools gcc-mingw-w64-x86-64
+            qemu-system-x86 qemu-utils ovmf wimtools xorriso libarchive-tools gcc-mingw-w64-x86-64 tesseract-ocr
 
       - name: Identify the Windows layer
         id: windows
@@ -115,7 +115,7 @@ jobs:
             [ -f "$3" ] || return 0
             echo "::$1 title=$2::$(tail -n "$4" "$3" | python3 -c 'import sys; print(sys.stdin.read().replace("%", "%25").replace("\r", "").replace("\n", "%0A"))')"
           }
-          results="$(ls -d "$GOSING_VM_DIR"/results/*/* 2>/dev/null | tail -1 || true)"
+          results="$(ls -d "$GOSING_VM_DIR/results/${{ matrix.target }}"/* 2>/dev/null | tail -1 || true)"
           # run.sh writes summary.txt as its last act, so a run without one was cut off.
           if [ -n "$results" ] && [ -f "$results/summary.txt" ]; then
             { echo '```'; cat "$results/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -130,7 +130,7 @@ jobs:
             annotate error "${{ matrix.target }} test run" "$RUNNER_TEMP/tests.log" 25
           else
             echo 'The test machine was not built.' >> "$GITHUB_STEP_SUMMARY"
-            annotate error "${{ matrix.target }} image build" "$RUNNER_TEMP/build-image.log" 25
+            annotate error "${{ matrix.target }} image build" "$RUNNER_TEMP/build-image.log" 45
           fi
 
       - name: Keep the log and the screenshots

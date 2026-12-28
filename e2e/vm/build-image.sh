@@ -1,17 +1,6 @@
 #!/usr/bin/env bash
-# Builds the disk image of a Windows test VM, unattended, as three layers:
-#
-#   windows.qcow2  Windows as its installer leaves it, plus SSH access:
-#                  Microsoft's catalog -> ESD download -> setup ISO -> installation.
-#   base.qcow2     the test machine's settings (provision.ps1), stored as the
-#                  difference to windows.qcow2.
-#   live.*         that machine booted, logged on and paused: its memory (live.state)
-#                  and what the boot wrote to the disk (live.qcow2).
-#
-# A layer is rebuilt only when what it is made from has changed, so a change to
-# provision.ps1 costs minutes and not a new installation. Test runs continue
-# throwaway copies of the saved running machine, or boot copies of base.qcow2 when
-# there is none (GOSING_VM_LIVE=0 builds none).
+# Builds the disk image of a Windows test VM, unattended, as the three layers that
+# e2e/README.md describes under "The Windows image".
 #
 # usage: build-image.sh [target] [--reinstall] [--only-windows]
 #        build-image.sh [target] --windows-key   print what identifies the Windows layer
@@ -76,15 +65,33 @@ export VM_NET_OPTS=",restrict=on"
 boot_timeout=900
 [ "$QEMU_ACCEL" = tcg ] && boot_timeout=7200
 
-wait_for_file() { # wait_for_file <path on the VM> <timeout> <what>: prints the file's content
+wait_for_file() { # wait_for_file <path on the VM> <timeout>: prints the file's content, or fails when the time is over or QEMU has exited
     local start content; start="$(date +%s)"
     while :; do
         content="$(vm_ssh "if (Test-Path '$1') { Get-Content '$1' }" 2>/dev/null | tr -d '\r' || true)"
         [ -n "$content" ] && { echo "$content"; return 0; }
-        vm_running || die "QEMU exited while waiting for $3 (see $RUN_DIR/qemu.log)"
-        [ $(($(date +%s) - start)) -ge "$2" ] && die "$3 did not finish in ${2}s"
+        vm_running || { log "QEMU exited (see $RUN_DIR/qemu.log)"; return 1; }
+        [ $(($(date +%s) - start)) -ge "$2" ] && return 1
         sleep 10
     done
+}
+
+# A Windows that does not come up says why on its screen only, so the log gets the words and the results get the picture.
+screen_text() { # screen_text <what to call the picture>
+    local shot="$VM_DIR/results/image-build/$TARGET-screen-$1.png"
+    mkdir -p "$(dirname "$shot")"
+    local qemu; qemu="$("qemu-system-$QEMU_ARCH" --version)"
+    log "this host: $(host_cpu_model), ${qemu%%$'\n'*}"
+    if ! vm_qmp screendump "$shot" >/dev/null 2>&1; then
+        log "the VM gave no picture of its screen"
+        return 0
+    fi
+    log "the VM's screen is kept as $shot; it reads:"
+    if command -v tesseract >/dev/null; then
+        tesseract "$shot" - 2>/dev/null | grep -v '^[[:space:]]*$' | head -12 >&2 || true
+    else
+        log "(tesseract is not installed, so its words are not here)"
+    fi
 }
 
 # --- layer 1: Windows -----------------------------------------------------------------
@@ -159,9 +166,6 @@ install_windows() {
     rm -f "$unattend_iso"
     xorriso -as mkisofs -quiet -iso-level 3 -J -joliet-long -V UNATTEND -o "$unattend_iso" "$unattend_dir"
 
-    qemu-img create -q -f qcow2 "$IMAGE_DIR/windows.qcow2" "$DISK_SIZE"
-    vm_new_vars "$IMAGE_DIR/windows.vars.fd"
-
     local cdroms
     if [ "$QEMU_ARCH" = aarch64 ]; then
         cdroms=(
@@ -179,20 +183,32 @@ install_windows() {
         )
     fi
 
-    local install_timeout="${GOSING_VM_INSTALL_TIMEOUT:-3600}"
+    local install_timeout="${GOSING_VM_INSTALL_TIMEOUT:-2400}"
     [ "$QEMU_ACCEL" = tcg ] && install_timeout="${GOSING_VM_INSTALL_TIMEOUT:-28800}"
 
     # Setup can use more processors than a test run needs, and a build that is
     # repeated after a host crash anyway does not have to wait for the disk.
     local cpus; cpus="$(host_cpus)"
     cpus=$((cpus / 2)); [ "$cpus" -lt 4 ] && cpus=4; [ "$cpus" -gt 8 ] && cpus=8
-    local start; start="$(date +%s)"
-    VM_CPUS="${GOSING_VM_BUILD_CPUS:-$cpus}" VM_DRIVE_OPTS=",cache=unsafe" \
-        vm_start "$IMAGE_DIR/windows.qcow2" "$IMAGE_DIR/windows.vars.fd" "${cdroms[@]}"
-    log "installing Windows; to watch: e2e/vm/vm.sh $TARGET screenshot <file.png>"
-
-    local status
-    status="$(wait_for_file 'C:\provision\bootstrap.txt' "$install_timeout" "the installation")"
+    local start status attempt
+    # On GitHub's runners an installation has hung more than once for a reason not yet known, and a second try costs less than a failed run.
+    for attempt in 1 2; do
+        rm -f "$IMAGE_DIR/windows.qcow2"
+        qemu-img create -q -f qcow2 "$IMAGE_DIR/windows.qcow2" "$DISK_SIZE"
+        vm_new_vars "$IMAGE_DIR/windows.vars.fd"
+        start="$(date +%s)"
+        VM_CPUS="${GOSING_VM_BUILD_CPUS:-$cpus}" VM_DRIVE_OPTS=",cache=unsafe" \
+            vm_start "$IMAGE_DIR/windows.qcow2" "$IMAGE_DIR/windows.vars.fd" "${cdroms[@]}"
+        log "installing Windows; to watch: e2e/vm/vm.sh $TARGET screenshot <file.png>"
+        if status="$(wait_for_file 'C:\provision\bootstrap.txt' "$install_timeout")"; then
+            break
+        fi
+        log "Windows is not installed after $(( ($(date +%s) - start) / 60 )) min"
+        screen_text "attempt-$attempt"
+        vm_kill
+        [ "$attempt" = 1 ] || die "the installation did not finish, twice"
+        log "installing once more"
+    done
     vm_scp_from 'C:/provision/bootstrap.log' "$BUILD_DIR/bootstrap.log" || true
     [ "$status" = ok ] || die "the first logon reported: $status (log: $BUILD_DIR/bootstrap.log)"
     log "Windows installed in $(( ($(date +%s) - start) / 60 )) min"
@@ -231,7 +247,8 @@ provision() {
     vm_ssh 'Remove-Item C:\provision\display.txt -ErrorAction SilentlyContinue; shutdown.exe /r /t 0 /f' >/dev/null 2>&1 || true
     sleep 20
     local display
-    display="$(wait_for_file 'C:\provision\display.txt' "$boot_timeout" "the reboot for the display mode")"
+    display="$(wait_for_file 'C:\provision\display.txt' "$boot_timeout")" \
+        || die "Windows did not come back from the reboot for the display mode (it had ${boot_timeout}s)"
     [ "$display" = ok ] || die "the display mode was not applied: $display"
 
     vm_stop 300

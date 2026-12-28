@@ -333,5 +333,11 @@ vm_kill() {
     vm_qmp quit >/dev/null 2>&1 || kill "$pid" 2>/dev/null || true
     sleep 1
     kill -9 "$pid" 2>/dev/null || true
+    # A QEMU that is not gone yet still holds the lock on its disk image and its ports.
+    local i=0
+    while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 50 ]; do
+        i=$((i + 1))
+        sleep 0.2
+    done
     rm -f "$PID_FILE" "$QMP_SOCK"
 }

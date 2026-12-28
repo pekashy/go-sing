@@ -240,6 +240,13 @@ Windows versions, so Windows 11 is installed in every run. The step "Report the
 size of the Windows layer" prints how large each layer is, compressed as the
 cache stores it.
 
+An installation that has not finished after 40 minutes is tried once more. Before
+that, `build-image.sh` writes into the log what the VM's screen says, as far as
+`tesseract` can read it, together with the runner's processor and QEMU version,
+and keeps the picture of the screen as
+`results/image-build/<target>-screen-attempt-<n>.png`, which the workflow uploads
+with the results.
+
 A Windows image is never uploaded as a workflow artifact or a release file: unlike
 the cache, those can be downloaded by other people, and Microsoft's licence does
 not allow handing out copies of Windows.
