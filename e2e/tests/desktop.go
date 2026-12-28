@@ -146,15 +146,27 @@ type toolbarButton struct {
 	String  uintptr
 }
 
-// Windows 10 keeps the notification area's icons, the hidden ones too, in two toolbars; Windows 11 has none that another program can read.
+func windowAt(classes ...string) uintptr {
+	var window uintptr
+	for _, class := range classes {
+		if window = findWindow(window, class); window == 0 {
+			return 0
+		}
+	}
+	return window
+}
+
+// Windows 10 shows an icon that is new to it for half a minute among the system's own before it joins the hidden ones, so three toolbars hold icons; Windows 11 has none that another program can read.
 func trayIconOwners() (owners []uintptr, readable bool, err error) {
-	shown := findWindow(findWindow(findWindow(findWindow(0, "Shell_TrayWnd"), "TrayNotifyWnd"), "SysPager"), "ToolbarWindow32")
+	shown := windowAt("Shell_TrayWnd", "TrayNotifyWnd", "SysPager", "ToolbarWindow32")
 	if shown == 0 {
 		return nil, false, nil
 	}
 	toolbars := []uintptr{shown}
-	if hidden := findWindow(findWindow(0, "NotifyIconOverflowWindow"), "ToolbarWindow32"); hidden != 0 {
-		toolbars = append(toolbars, hidden)
+	for _, other := range []uintptr{windowAt("Shell_TrayWnd", "TrayNotifyWnd", "ToolbarWindow32"), windowAt("NotifyIconOverflowWindow", "ToolbarWindow32")} {
+		if other != 0 {
+			toolbars = append(toolbars, other)
+		}
 	}
 
 	// A toolbar hands a button out into memory of its own process, which is Explorer.
@@ -195,4 +207,22 @@ func trayIconOwners() (owners []uintptr, readable bool, err error) {
 		}
 	}
 	return owners, true, nil
+}
+
+// notifyIconIdentifier is NOTIFYICONIDENTIFIER.
+type notifyIconIdentifier struct {
+	Size   uint32
+	Window uintptr
+	ID     uint32
+	GUID   windows.GUID
+}
+
+// Windows answers for an icon wherever it shows it, but Windows 11 forgets the icon of a program that is gone, which is the one a test of Quit looks for.
+func trayIconKnown(owner uintptr) bool {
+	// 100 is the number that the toolkit gives its only icon.
+	icon := notifyIconIdentifier{Window: owner, ID: 100}
+	icon.Size = uint32(unsafe.Sizeof(icon))
+	var place [4]int32
+	result, _, _ := procShellNotifyIconGetRect.Call(uintptr(unsafe.Pointer(&icon)), uintptr(unsafe.Pointer(&place)))
+	return int32(result) >= 0
 }

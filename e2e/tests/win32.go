@@ -29,6 +29,9 @@ var (
 	procVirtualAllocEx = kernel32.NewProc("VirtualAllocEx")
 	procVirtualFreeEx  = kernel32.NewProc("VirtualFreeEx")
 
+	shell32                    = windows.NewLazySystemDLL("shell32.dll")
+	procShellNotifyIconGetRect = shell32.NewProc("Shell_NotifyIconGetRect")
+
 	gdi32                     = windows.NewLazySystemDLL("gdi32.dll")
 	procCreateFontW           = gdi32.NewProc("CreateFontW")
 	procCreateCompatibleDC    = gdi32.NewProc("CreateCompatibleDC")

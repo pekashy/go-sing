@@ -79,6 +79,10 @@ func TestTrayIconIsShown(t *testing.T) {
 	s := newScenario(t, false)
 	app := s.installed(fakeConfig("tray-icon", nil))
 	app.waitWindow(true, 20*time.Second)
+	owner := app.trayWindow()
+	s.eventually("Windows should have an icon of go-sing's for its notification area", 20*time.Second, func() (bool, string) {
+		return trayIconKnown(owner), "it knows none"
+	})
 	time.Sleep(scaled(2 * time.Second))
 	s.pictureTray(app, false)
 
@@ -167,9 +171,28 @@ func TestTrayMenuWhereWindowsIsNotSetToEnglish(t *testing.T) {
 	}
 }
 
+func (a *App) trayWindow() uintptr {
+	a.s.t.Helper()
+	var owner uintptr
+	a.s.eventually("go-sing should have a window for its icon", 20*time.Second, func() (bool, string) {
+		all, err := user.Windows()
+		if err != nil {
+			return false, err.Error()
+		}
+		for _, each := range all {
+			if each.PID == a.PID && each.Class == "SystrayClass" {
+				owner = each.Handle
+				return true, ""
+			}
+		}
+		return false, "it has none"
+	})
+	return owner
+}
+
 // trayIconShown tells whether the notification area holds an icon of the window,
 // and skips the test where a program cannot read the notification area.
-func trayIconShown(t *testing.T, owner uintptr) bool {
+func trayIconShown(t *testing.T, owner uintptr) (bool, string) {
 	t.Helper()
 	owners, readable, err := trayIconOwners()
 	if err != nil {
@@ -180,10 +203,14 @@ func trayIconShown(t *testing.T, owner uintptr) bool {
 	}
 	for _, each := range owners {
 		if each == owner {
-			return true
+			return true, "go-sing's icon is still in the notification area"
 		}
 	}
-	return false
+	known := "and Windows knows none of that window"
+	if trayIconKnown(owner) {
+		known = "although Windows knows one of that window"
+	}
+	return false, fmt.Sprintf("none of the %d icons in the notification area's toolbars is go-sing's, %s", len(owners), known)
 }
 
 // TestQuitTakesTheTrayIconAway is about the icon of a go-sing that is gone: Windows
@@ -201,19 +228,9 @@ func TestQuitTakesTheTrayIconAway(t *testing.T) {
 			app := s.installed(fakeConfig("tray-icon", nil))
 			window := app.waitWindow(true, 20*time.Second)
 
-			var owner uintptr
+			owner := app.trayWindow()
 			s.eventually("go-sing's icon should be in the notification area", 20*time.Second, func() (bool, string) {
-				all, err := user.Windows()
-				if err != nil {
-					return false, err.Error()
-				}
-				for _, each := range all {
-					if each.PID == app.PID && each.Class == "SystrayClass" {
-						owner = each.Handle
-						return trayIconShown(t, owner), "the notification area has no icon of go-sing's"
-					}
-				}
-				return false, "go-sing has no window for its icon"
+				return trayIconShown(t, owner)
 			})
 
 			if way.hidden {
@@ -225,7 +242,8 @@ func TestQuitTakesTheTrayIconAway(t *testing.T) {
 			app.quit(way.fromTray)
 			app.waitExit(30 * time.Second)
 			if detail, gone := s.wait(5*time.Second, func() (bool, string) {
-				return !trayIconShown(t, owner), "go-sing's icon is still in the notification area"
+				shown, where := trayIconShown(t, owner)
+				return !shown, where
 			}); !gone {
 				t.Error(detail)
 			}
