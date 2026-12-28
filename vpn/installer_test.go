@@ -122,21 +122,28 @@ func standIn(t *testing.T) []byte {
 
 var notAProgram = []byte("this is the first third of a sing-box.exe")
 
-// hurry shortens every wait of the installer for the length of a test.
+// hurry shortens the installer's waits for the length of a test, except the one
+// for a download that stands still, which a slow disk would exceed.
 func hurry(t *testing.T) {
 	t.Helper()
-	delays, limit, stall, pause, presence := retryDelays, missingRetryLimit, stallTimeout, tryOutPause, presenceInterval
+	delays, limit, pause, presence := retryDelays, missingRetryLimit, tryOutPause, presenceInterval
 	retryDelays = make([]time.Duration, 1000)
 	for i := range retryDelays {
 		retryDelays[i] = 20 * time.Millisecond
 	}
 	missingRetryLimit = 20 * time.Millisecond
-	stallTimeout = 200 * time.Millisecond
 	tryOutPause = time.Millisecond
 	presenceInterval = 20 * time.Millisecond
 	t.Cleanup(func() {
-		retryDelays, missingRetryLimit, stallTimeout, tryOutPause, presenceInterval = delays, limit, stall, pause, presence
+		retryDelays, missingRetryLimit, tryOutPause, presenceInterval = delays, limit, pause, presence
 	})
+}
+
+func stallAfter(t *testing.T, limit time.Duration) {
+	t.Helper()
+	before := stallTimeout
+	stallTimeout = limit
+	t.Cleanup(func() { stallTimeout = before })
 }
 
 func (r *rig) mark(name string) {
@@ -381,9 +388,12 @@ func TestArchiveThatIsOfNoUse(t *testing.T) {
 			r := newInstallerRig(t, nil, "")
 			r.runInstaller()
 
-			eventually(t, "the installer should come back to the delivery config", func() bool { return d.count("/delivery") >= 5 })
-			if d.count("/archive") != 1 {
-				t.Errorf("an archive that is of no use was fetched %d times, want once", d.count("/archive"))
+			eventually(t, "the installer should find the archive of no use", func() bool { return r.log.count(test.logged) == 1 })
+			// A download that the disk or a virus scanner broke off is fetched again, so the count starts at the verdict.
+			fetched, asked := d.count("/archive"), d.count("/delivery")
+			eventually(t, "the installer should come back to the delivery config", func() bool { return d.count("/delivery") >= asked+5 })
+			if again := d.count("/archive") - fetched; again != 0 {
+				t.Errorf("an archive that is of no use was fetched %d more times; the log:\n%s", again, r.log.all())
 			}
 			if r.log.count(test.logged) != 1 {
 				t.Errorf("want one line with %q; the log:\n%s", test.logged, r.log.all())
@@ -423,6 +433,7 @@ func TestDownloadThatBreaksOffIsRetried(t *testing.T) {
 		d := newDeliveryServer(t, "1.0", whole)
 		d.set(func(d *deliveryServer) { d.stall = true })
 		r := newInstallerRig(t, nil, "")
+		stallAfter(t, 200*time.Millisecond)
 		r.runInstaller()
 
 		eventually(t, "a stalled download should be given up and tried again", func() bool { return d.count("/archive") >= 2 })
@@ -439,7 +450,6 @@ func TestInstallerStopsAtShutdown(t *testing.T) {
 	d := newDeliveryServer(t, "1.0", zipOf(t, inArchivePath, program))
 	d.set(func(d *deliveryServer) { d.stall = true })
 	r := newInstallerRig(t, nil, "")
-	stallTimeout = time.Minute
 
 	done := make(chan struct{})
 	go func() {
@@ -652,6 +662,7 @@ func TestServerThatSendsNothingAtAll(t *testing.T) {
 	d := newDeliveryServer(t, "1.0", zipOf(t, inArchivePath, program))
 	d.set(func(d *deliveryServer) { d.silent = true })
 	r := newInstallerRig(t, nil, "")
+	stallAfter(t, 200*time.Millisecond)
 	r.runInstaller()
 
 	eventually(t, "a download that never begins should be given up and tried again", func() bool { return d.count("/archive") >= 2 })
