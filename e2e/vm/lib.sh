@@ -225,6 +225,9 @@ vm_hardware() {
         VM_NIC=virtio-net-pci
     else
         VM_MACHINE=(-machine q35 -cpu host)
+        # Windows 11 stops with UNSUPPORTED PROCESSOR on a host processor that is newer than QEMU, so it gets a generic one of the x86-64-v3 level.
+        local generic="qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+aes,+pclmulqdq,+xsave,+avx,+avx2,+bmi1,+bmi2,+f16c,+fma,+abm,+movbe,+3dnowprefetch"
+        [ "$TARGET" = win11-x64 ] && VM_MACHINE=(-machine q35 -cpu "$generic")
         [ "$QEMU_ACCEL" = tcg ] && VM_MACHINE=(-machine q35 -cpu Haswell-v4)
         VM_DEVICES=(-vga std)
         VM_NIC=e1000
@@ -325,6 +328,23 @@ vm_stop() {
         sleep 1
     done
     rm -f "$PID_FILE" "$QMP_SOCK"
+}
+
+# A Windows that does not come up says why on its screen only, so the log gets the words and a file gets the picture.
+vm_screen_text() { # vm_screen_text <file.png>
+    mkdir -p "$(dirname "$1")"
+    local qemu; qemu="$("qemu-system-$QEMU_ARCH" --version)"
+    log "this host: $(host_cpu_model), $(uname -sr), ${qemu%%$'\n'*}"
+    if ! vm_qmp screendump "$1" >/dev/null 2>&1; then
+        log "the VM gave no picture of its screen"
+        return 0
+    fi
+    log "the VM's screen is kept as $1; it reads:"
+    if command -v tesseract >/dev/null; then
+        tesseract "$1" - 2>/dev/null | grep -v '^[[:space:]]*$' | head -12 >&2 || true
+    else
+        log "(tesseract is not installed, so its words are not here)"
+    fi
 }
 
 vm_kill() {

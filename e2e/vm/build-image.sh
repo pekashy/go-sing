@@ -76,22 +76,8 @@ wait_for_file() { # wait_for_file <path on the VM> <timeout>: prints the file's 
     done
 }
 
-# A Windows that does not come up says why on its screen only, so the log gets the words and the results get the picture.
 screen_text() { # screen_text <what to call the picture>
-    local shot="$VM_DIR/results/image-build/$TARGET-screen-$1.png"
-    mkdir -p "$(dirname "$shot")"
-    local qemu; qemu="$("qemu-system-$QEMU_ARCH" --version)"
-    log "this host: $(host_cpu_model), ${qemu%%$'\n'*}"
-    if ! vm_qmp screendump "$shot" >/dev/null 2>&1; then
-        log "the VM gave no picture of its screen"
-        return 0
-    fi
-    log "the VM's screen is kept as $shot; it reads:"
-    if command -v tesseract >/dev/null; then
-        tesseract "$shot" - 2>/dev/null | grep -v '^[[:space:]]*$' | head -12 >&2 || true
-    else
-        log "(tesseract is not installed, so its words are not here)"
-    fi
+    vm_screen_text "$VM_DIR/results/image-build/$TARGET-screen-$1.png"
 }
 
 # --- layer 1: Windows -----------------------------------------------------------------
@@ -191,7 +177,7 @@ install_windows() {
     local cpus; cpus="$(host_cpus)"
     cpus=$((cpus / 2)); [ "$cpus" -lt 4 ] && cpus=4; [ "$cpus" -gt 8 ] && cpus=8
     local start status attempt
-    # On GitHub's runners an installation has hung more than once for a reason not yet known, and a second try costs less than a failed run.
+    # Some of what hangs an installation passes, and a second try costs less than a failed run.
     for attempt in 1 2; do
         rm -f "$IMAGE_DIR/windows.qcow2"
         qemu-img create -q -f qcow2 "$IMAGE_DIR/windows.qcow2" "$DISK_SIZE"
@@ -232,7 +218,7 @@ provision() {
 
     local start; start="$(date +%s)"
     vm_start "$IMAGE_DIR/base.qcow2" "$IMAGE_DIR/vars.fd"
-    vm_wait_ssh "$boot_timeout" || die "Windows did not answer on SSH within ${boot_timeout}s"
+    vm_wait_ssh "$boot_timeout" || { screen_text settings-boot; die "Windows did not answer on SSH within ${boot_timeout}s"; }
 
     log "applying the test machine's settings"
     # A copy that an earlier build left behind can be read-only, and scp cannot replace such a file.
@@ -248,7 +234,7 @@ provision() {
     sleep 20
     local display
     display="$(wait_for_file 'C:\provision\display.txt' "$boot_timeout")" \
-        || die "Windows did not come back from the reboot for the display mode (it had ${boot_timeout}s)"
+        || { screen_text display-reboot; die "Windows did not come back from the reboot for the display mode (it had ${boot_timeout}s)"; }
     [ "$display" = ok ] || die "the display mode was not applied: $display"
 
     vm_stop 300
@@ -265,7 +251,7 @@ save_running() {
     local start; start="$(date +%s)"
     # Booted with the network a test run has, so that Windows is saved in the state it will be used in.
     VM_NET_OPTS="" vm_start "$IMAGE_DIR/live.qcow2" "$IMAGE_DIR/live.vars.fd"
-    vm_wait_ssh "$boot_timeout" || die "Windows did not answer on SSH within ${boot_timeout}s"
+    vm_wait_ssh "$boot_timeout" || { screen_text saved-machine-boot; die "Windows did not answer on SSH within ${boot_timeout}s"; }
     local settle=30
     [ "$QEMU_ACCEL" = tcg ] && settle=240
     log "letting the desktop settle for ${GOSING_VM_SETTLE:-$settle}s"

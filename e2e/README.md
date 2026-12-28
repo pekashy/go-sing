@@ -43,6 +43,12 @@ A target whose architecture differs from the host's still works, because QEMU th
 emulates the processor, but it is ten or more times slower: the installation takes
 hours, and the tests stretch their timeouts by a factor of ten.
 
+At full speed the VM has the host's own processor, except for `win11-x64`. Windows
+11 24H2 stops with the blue screen UNSUPPORTED PROCESSOR where the host's processor
+is newer than QEMU knows, as an AMD EPYC 9V45 is to QEMU 8.2 on GitHub's runners,
+so that target gets a generic processor with the instruction sets of the
+x86-64-v3 level (`vm_hardware` in `vm/lib.sh`).
+
 Pass the target as the first argument of either script: `e2e/run.sh win10-x64`.
 
 ## The Windows image
@@ -240,12 +246,15 @@ Windows versions, so Windows 11 is installed in every run. The step "Report the
 size of the Windows layer" prints how large each layer is, compressed as the
 cache stores it.
 
-An installation that has not finished after 40 minutes is tried once more. Before
-that, `build-image.sh` writes into the log what the VM's screen says, as far as
-`tesseract` can read it, together with the runner's processor and QEMU version,
-and keeps the picture of the screen as
-`results/image-build/<target>-screen-attempt-<n>.png`, which the workflow uploads
-with the results.
+A Windows that does not come up says why on its screen only. So wherever the
+scripts give up waiting for it (an installation that has not finished after 40
+minutes, a boot that does not answer on SSH), they write into the log what the
+VM's screen says, as far as `tesseract` can read it, together with the host's
+processor, kernel and QEMU version, and they keep the picture: `build-image.sh`
+as `results/image-build/<target>-screen-<what>.png`, which the workflow uploads
+with the results, and `vm.sh up` as `did-not-boot.png` in the VM's folder under
+`run/`. An installation is then tried once more, and the workflow shows what the
+first try's screen said as a warning on the run's page.
 
 A Windows image is never uploaded as a workflow artifact or a release file: unlike
 the cache, those can be downloaded by other people, and Microsoft's licence does
