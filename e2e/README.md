@@ -43,11 +43,12 @@ A target whose architecture differs from the host's still works, because QEMU th
 emulates the processor, but it is ten or more times slower: the installation takes
 hours, and the tests stretch their timeouts by a factor of ten.
 
-At full speed the VM has the host's own processor, except for `win11-x64`. Windows
-11 24H2 stops with the blue screen UNSUPPORTED PROCESSOR where the host's processor
-is newer than QEMU knows, as an AMD EPYC 9V45 is to QEMU 8.2 on GitHub's runners,
-so that target gets a generic processor with the instruction sets of the
-x86-64-v3 level (`vm_hardware` in `vm/lib.sh`).
+At full speed the VM has the host's own processor. On an AMD host, QEMU before
+10.1 also shows the guest a capability bit that only Intel processors have
+(`arch-capabilities`), and Windows 11 24H2 then stops with the blue screen
+UNSUPPORTED PROCESSOR, as it did on GitHub's runners with AMD EPYC processors and
+QEMU 8.2. So on an AMD host the VM gets the host's processor without that bit
+(`vm_hardware` in `vm/lib.sh`), which is what QEMU does by itself from 10.1 on.
 
 Pass the target as the first argument of either script: `e2e/run.sh win10-x64`.
 

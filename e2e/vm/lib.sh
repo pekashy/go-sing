@@ -225,9 +225,8 @@ vm_hardware() {
         VM_NIC=virtio-net-pci
     else
         VM_MACHINE=(-machine q35 -cpu host)
-        # Windows 11 stops with UNSUPPORTED PROCESSOR on a host processor that is newer than QEMU, so it gets a generic one of the x86-64-v3 level.
-        local generic="qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+aes,+pclmulqdq,+xsave,+avx,+avx2,+bmi1,+bmi2,+f16c,+fma,+abm,+movbe,+3dnowprefetch"
-        [ "$TARGET" = win11-x64 ] && VM_MACHINE=(-machine q35 -cpu "$generic")
+        # On an AMD host QEMU before 10.1 shows the guest a capability bit that only Intel processors have, and Windows 11 stops with UNSUPPORTED PROCESSOR over it.
+        grep -qsE '^vendor_id[[:space:]]*:[[:space:]]*(AuthenticAMD|HygonGenuine)' /proc/cpuinfo && VM_MACHINE=(-machine q35 -cpu host,arch-capabilities=off)
         [ "$QEMU_ACCEL" = tcg ] && VM_MACHINE=(-machine q35 -cpu Haswell-v4)
         VM_DEVICES=(-vga std)
         VM_NIC=e1000
