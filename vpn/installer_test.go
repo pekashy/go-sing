@@ -388,12 +388,9 @@ func TestArchiveThatIsOfNoUse(t *testing.T) {
 			r := newInstallerRig(t, nil, "")
 			r.runInstaller()
 
-			eventually(t, "the installer should find the archive of no use", func() bool { return r.log.count(test.logged) == 1 })
-			// A download that the disk or a virus scanner broke off is fetched again, so the count starts at the verdict.
-			fetched, asked := d.count("/archive"), d.count("/delivery")
-			eventually(t, "the installer should come back to the delivery config", func() bool { return d.count("/delivery") >= asked+5 })
-			if again := d.count("/archive") - fetched; again != 0 {
-				t.Errorf("an archive that is of no use was fetched %d more times; the log:\n%s", again, r.log.all())
+			eventually(t, "the installer should come back to the delivery config", func() bool { return d.count("/delivery") >= 5 })
+			if fetched := d.count("/archive"); fetched != 1 {
+				t.Errorf("an archive that is of no use was fetched %d times, want once; the log:\n%s", fetched, r.log.all())
 			}
 			if r.log.count(test.logged) != 1 {
 				t.Errorf("want one line with %q; the log:\n%s", test.logged, r.log.all())
