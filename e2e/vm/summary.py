@@ -2,8 +2,8 @@
 """Prints which tests passed and which failed, from "go tool test2json" output.
 
 usage: summary.py <test.json>
-       summary.py --done <test.json>       the tests that need not run again, one name a line
-       summary.py --failures <test.json>   each failed test with the first lines that it wrote
+       summary.py --done <test.json>          the tests that need not run again, one name a line
+       summary.py --failure <n> <test.json>   what the n-th failed test wrote; exit code 1 when there are fewer
 
 A run that went on in a fresh machine has the output of every part in the file; a
 test's last result counts. Beside the file, restarts.txt says why each fresh
@@ -49,24 +49,26 @@ def summarise(results, restarts, stopped):
     print(f"{count('pass')} passed, {count('fail')} failed, {count('skip')} skipped{machines}{early}")
 
 
-def failures(path, tests=10, lines=8):
-    wrote = {}
+def failure(path, n, lines=150):
+    failed = sorted(name for name, action in leaves_of(results_in(path)).items() if action == "fail")
+    if n > len(failed):
+        return 1
+    name, wrote = failed[n - 1], []
     for event in events_in(path):
+        if event["Test"] != name:
+            continue
         if event.get("Action") == "run":
             # A test that ran again in a fresh machine counts with what it wrote there.
-            wrote[event["Test"]] = []
+            wrote = []
         elif event.get("Action") == "output":
-            wrote.setdefault(event["Test"], []).append(event.get("Output", ""))
-    failed = sorted(name for name, action in leaves_of(results_in(path)).items() if action == "fail")
-    for name in failed[:tests]:
-        print(f"FAIL  {name}")
-        said = [line.rstrip() for line in wrote.get(name, [])
-                if line.strip() and not line.lstrip("\x16 \t").startswith(("=== ", "--- "))]
-        # A test says first what it expected; what follows is its report of go-sing's state, which the log has in full.
-        for line in said[:lines]:
-            print(line[:300])
-    if len(failed) > tests:
-        print(f"and {len(failed) - tests} more failed tests")
+            wrote.append(event.get("Output", "").rstrip())
+    said = [line for line in wrote if line.strip() and not line.lstrip("\x16 \t").startswith(("=== ", "--- "))]
+    print(f"FAIL {name}")
+    for line in said[:lines]:
+        print(line[:300])
+    if len(said) > lines:
+        print(f"... ({len(said) - lines} more lines are in the log)")
+    return 0
 
 
 def notes_beside(path, name):
@@ -87,8 +89,8 @@ def done(results):
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--done":
         done(results_in(sys.argv[2]))
-    elif len(sys.argv) == 3 and sys.argv[1] == "--failures":
-        failures(sys.argv[2])
+    elif len(sys.argv) == 4 and sys.argv[1] == "--failure" and sys.argv[2].isdigit() and int(sys.argv[2]) > 0:
+        sys.exit(failure(sys.argv[3], int(sys.argv[2])))
     elif len(sys.argv) == 2:
         summarise(results_in(sys.argv[1]), notes_beside(sys.argv[1], "restarts.txt"), notes_beside(sys.argv[1], "stopped.txt"))
     else:

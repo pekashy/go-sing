@@ -249,9 +249,10 @@ Windows versions, so Windows 11 is installed in every run. The step "Report the
 size of the Windows layer" prints how large each layer is, compressed as the
 cache stores it.
 
-The run's page shows the summary of each job and, for every failed test, the
-first lines that it wrote, which say what it expected (`summary.py --failures`);
-the whole log and the screenshots are in the job's uploaded results.
+The run's page shows the summary of each job and what each of the first five
+failed tests wrote (`summary.py --failure <n>`): what it expected, then go-sing's
+log window, its standard error, the end of `sing-box.log` and the processes. The
+whole log and the screenshots are in the job's uploaded results.
 
 A Windows that does not come up, or that stops answering, cannot be asked why. So
 wherever the scripts give up waiting for it (an installation that has not

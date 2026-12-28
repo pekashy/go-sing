@@ -115,11 +115,15 @@ jobs:
             [ -f "$3" ] || return 0
             echo "::$1 title=$2::$(tail -n "$4" "$3" | python3 -c 'import sys; print(sys.stdin.read().replace("%", "%25").replace("\r", "").replace("\n", "%0A"))')"
           }
-          failed() { # failed <test.json>: what each failed test expected, where it can be read without the log
-            python3 e2e/vm/summary.py --failures "$1" > "$RUNNER_TEMP/failures.txt" || return 0
-            [ -s "$RUNNER_TEMP/failures.txt" ] || return 0
-            { echo '```'; cat "$RUNNER_TEMP/failures.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-            annotate error "${{ matrix.target }} failed tests" "$RUNNER_TEMP/failures.txt" 100
+          failed() { # failed <test.json>: what the first failed tests wrote, where it can be read without the log
+            local n title
+            for n in 1 2 3 4 5; do
+              python3 e2e/vm/summary.py --failure "$n" "$1" > "$RUNNER_TEMP/failure.txt" || break
+              { echo '```'; cat "$RUNNER_TEMP/failure.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+              # A comma or a colon would end the title.
+              title="$(head -n 1 "$RUNNER_TEMP/failure.txt" | sed -e 's/%/%25/g' -e 's/,/%2C/g' -e 's/:/%3A/g')"
+              annotate error "${{ matrix.target }} $title" "$RUNNER_TEMP/failure.txt" 200
+            done
           }
           # What Windows makes of the machine depends on the runner's processor, which differs from run to run.
           echo "::notice title=${{ matrix.target }} runner::$(awk -F': ' '/^model name/ { print $2; exit }' /proc/cpuinfo), $(uname -sr), $(qemu-system-x86_64 --version | sed -n 1p)"
