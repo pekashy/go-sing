@@ -83,7 +83,7 @@ fi
 agent_pid=""
 tail_pid=""
 cleanup() {
-    [ -n "$tail_pid" ] && kill "$tail_pid" 2>/dev/null || true
+    [ -n "$tail_pid" ] && kill_tree "$tail_pid" || true
     if [ -n "$agent_pid" ]; then
         kill "$agent_pid" 2>/dev/null || true
         # It closes a film that is still rolling, for which the VM has to be there.
@@ -146,9 +146,11 @@ run_part() {
 
     log "running the tests (log: $results/test.log)"
     vm_ssh 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\e2e\bin\start-tests.ps1'
-    vm_ssh 'while (-not (Test-Path C:\e2e\results\test.log)) { Start-Sleep -Milliseconds 500 }
-            Get-Content C:\e2e\results\test.log -Wait -Encoding UTF8 | ForEach-Object { $_.TrimStart([char]22) }' 2>/dev/null \
-        | grep -a --line-buffered -E '^(=== RUN|--- |PASS|FAIL|ok|panic)' &
+    {
+        vm_ssh 'while (-not (Test-Path C:\e2e\results\test.log)) { Start-Sleep -Milliseconds 500 }
+                Get-Content C:\e2e\results\test.log -Wait -Encoding UTF8 | ForEach-Object { $_.TrimStart([char]22) }' 2>/dev/null \
+            | grep -a --line-buffered -E '^(=== RUN|--- |PASS|FAIL|ok|panic)' || true
+    } &
     tail_pid=$!
 
     status=""
@@ -177,7 +179,7 @@ run_part() {
                 ;;
         esac
     done
-    kill "$tail_pid" 2>/dev/null || true
+    kill_tree "$tail_pid"
     tail_pid=""
 
     rm -f "$results/part.log"

@@ -11,6 +11,18 @@ VM_PASSWORD=gosing
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "[vm] $*" >&2; }
 
+# A background pipeline's ssh would otherwise outlive it, for as long as the VM is up.
+kill_tree() { # kill_tree <pid>
+    local children child
+    children="$(pgrep -P "$1" 2>/dev/null || true)"
+    # A shell says so when a command it waits for is killed, so each shell goes before what it runs, and is waited for in silence.
+    kill "$1" 2>/dev/null || true
+    wait "$1" 2>/dev/null || true
+    for child in $children; do
+        kill_tree "$child"
+    done
+}
+
 # A script that stops on a failed command says which one it was.
 set -E
 trap 'status=$?; echo "error: ${BASH_SOURCE[0]##*/} line $LINENO: \"$BASH_COMMAND\" failed with status $status" >&2' ERR
