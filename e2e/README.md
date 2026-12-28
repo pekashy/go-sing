@@ -191,6 +191,41 @@ were found when that test starts.
 `run.sh` ends a run when the VM has stopped, or has not answered for ten minutes,
 and saves the VM's screen as `screens/vm-does-not-answer.png`.
 
+## A film and a picture of every test
+
+`e2e/run.sh -e2e.record` also puts a film (`<test>.mp4`) and a picture
+(`<test>.png`) of every test into `screens/`. It needs `ffmpeg` on the host.
+
+The screen alone would not say much: the tests press go-sing's buttons through its
+test endpoint, and most of what they check is a process and not a window. So a
+recorded run keeps a strip along the top of the VM's screen, which reads like
+
+```
+00:17:16  test: press the stop button  |  go-sing.exe 8112 · sing-box.exe 1348 admin, in another client · sing-box.exe 8988 admin, ended (0)
+```
+
+It holds the VM's time, the last thing that the test did, and every `go-sing.exe`
+and `sing-box.exe` that ran since the test began, with its process ID. `admin`
+marks a process with administrator rights, `in <folder>` a sing-box that is not the
+one of the go-sing under test, and `ended (<exit code>)` a process that is gone.
+When the strip is too short for all of them, those that ended first become `…`.
+The strip looks for processes forty times a second, so one that lives shorter than
+that can be missing from it, and it lists those two names only: the trial run of a
+build that go-sing has just downloaded is a `sing-box.new.exe` and is not on it.
+Windows shows its elevation prompt on a desktop of its own, where the strip is
+not.
+
+The picture is of the moment that the test is about, where the test names one
+(`scenario.picture`), and of the test's end otherwise. A failed test whose picture
+was already taken gets a second one, `<test>__failed.png`. Without `-e2e.record`
+only four tests keep a picture of their moment (`scenario.pictureAlways`), and the
+screenshot of a failure takes its place. The film is the screen four times a
+second, played at twice the speed, with its last picture held for a moment; a test
+that sets up several scenarios, like the one that launches go-sing five times,
+gets one film of them all. For their picture the two tests about the notification
+area open its hidden icons, and go-sing's menu there, with the keyboard; they do
+that in a recorded run only.
+
 ## In GitHub Actions
 
 `.github/workflows/e2e.yml` runs the same tests in KVM machines on a Linux runner,

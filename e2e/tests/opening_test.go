@@ -65,9 +65,18 @@ func TestWindowOpensAlthoughDeliveryServerIsSilent(t *testing.T) {
 	s.content.Handle("/delivery", serveHang(release))
 
 	app := s.launch()
-	app.waitWindow(true, 15*time.Second)
+	window := app.waitWindow(true, 15*time.Second)
+	if *flagRecord {
+		// Windows writes "Not Responding" on a window only after a click that the window did not take, and takes it away once the cleanup above lets the server go.
+		time.Sleep(scaled(3 * time.Second))
+		if origin, err := user.ClientOrigin(window.Handle); err == nil {
+			user.Click(window.Handle, origin.X+200, origin.Y-12)
+		}
+		time.Sleep(scaled(7 * time.Second))
+		s.picture()
+	}
 	s.eventually("the window should react", 10*time.Second, app.responsive)
-	host.screenshot(s.name)
+	s.pictureAlways()
 }
 
 func TestSilentDeliveryServerDoesNotFreezeGoSing(t *testing.T) {
@@ -220,6 +229,11 @@ func TestStartsAlthoughAnotherProgramUsesPort29582(t *testing.T) {
 		window, ok := app.window()
 		return ok && window.Visible, "no visible window yet"
 	})
+	if *flagRecord {
+		// The window is on the screen a moment before anything is drawn in it.
+		app.waitForLog("Application started", 20*time.Second)
+		s.picture()
+	}
 }
 
 func testOddFolder(t *testing.T, kind dirKind) {
@@ -239,6 +253,7 @@ func testOddFolder(t *testing.T, kind dirKind) {
 		s.waitSingBoxRunning()
 		app.waitRunning()
 		app.waitForLog(line, 20*time.Second)
+		s.picture()
 
 		app.mustPress("stop")
 		s.waitNoSingBox("Stop should end sing-box")

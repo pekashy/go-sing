@@ -4,6 +4,7 @@
 # usage: e2e/run.sh [target] [flags for the test program]
 #   e2e/run.sh                                   all tests on this machine's default VM
 #   e2e/run.sh win10-x64 -test.run 'TestTunnel'  some tests on Windows 10
+#   e2e/run.sh -e2e.record                       all tests, with a film and a picture of each
 #
 # GOSING_VM_REUSE=1     use the VM that is already running, and leave it running
 # GOSING_VM_INSTANCE=n  with GOSING_VM_SSH_PORT: a second VM of the target, for a run beside another
@@ -16,6 +17,12 @@ set -euo pipefail
 target=""
 case "${1:-}" in win*) target="$1"; shift ;; esac
 vm_target "$target"
+for flag in "$@"; do
+    case "$flag" in
+        -e2e.record|--e2e.record|-e2e.record=[1tT]*|--e2e.record=[1tT]*)
+            command -v ffmpeg >/dev/null || die "-e2e.record needs ffmpeg on this machine, which makes the films" ;;
+    esac
+done
 
 MESA_VERSION=26.3.3
 MESA_SHA256=13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c
@@ -77,7 +84,16 @@ agent_pid=""
 tail_pid=""
 cleanup() {
     [ -n "$tail_pid" ] && kill "$tail_pid" 2>/dev/null || true
-    [ -n "$agent_pid" ] && kill "$agent_pid" 2>/dev/null || true
+    if [ -n "$agent_pid" ]; then
+        kill "$agent_pid" 2>/dev/null || true
+        # It closes a film that is still rolling, for which the VM has to be there.
+        local i=0
+        while kill -0 "$agent_pid" 2>/dev/null && [ "$i" -lt 100 ]; do
+            i=$((i + 1))
+            sleep 0.1
+        done
+        kill -9 "$agent_pid" 2>/dev/null || true
+    fi
     if [ -z "${GOSING_VM_REUSE:-}" ]; then
         "$VM_LIB_DIR/vm.sh" "$TARGET" down || true
     fi

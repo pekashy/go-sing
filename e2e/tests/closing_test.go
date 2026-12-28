@@ -287,6 +287,7 @@ func TestRelaunchAfterBeingKilledRegainsControl(t *testing.T) {
 		s.throughout("exactly one sing-box should run after the restart", 5*time.Second, func() (bool, string) {
 			return len(s.singBoxes()) == 1, fmt.Sprintf("%d sing-box processes run", len(s.singBoxes()))
 		})
+		s.picture()
 		again.mustPress("stop")
 		s.waitNoSingBox("Stop should end sing-box")
 		again.waitStopped()

@@ -22,6 +22,10 @@ class QMP:
         self._read()  # greeting
         self.command("qmp_capabilities")
 
+    def close(self):
+        self.file.close()
+        self.sock.close()
+
     def _read(self):
         while True:
             line = self.file.readline()

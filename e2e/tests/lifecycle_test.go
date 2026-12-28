@@ -245,7 +245,7 @@ func TestStartingOpensNoConsoleWindow(t *testing.T) {
 				t.Errorf("starting the VPN put a console window on the screen (title %q)", window.Title)
 			}
 		}
-		host.screenshot(s.name)
+		s.pictureAlways()
 	})
 }
 

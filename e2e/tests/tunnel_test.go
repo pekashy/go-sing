@@ -108,7 +108,7 @@ func TestTunnelCarriesTraffic(t *testing.T) {
 		if strings.Contains(state.Logs, "\x1b") || strings.Contains(state.Logs, "[36m") {
 			t.Errorf("the log window shows terminal colour codes:\n%s", indent(lastLines(state.Logs, 6)))
 		}
-		host.screenshot(ts.name)
+		ts.pictureAlways()
 
 		app.mustPress("stop")
 		ts.waitTunnelGone()

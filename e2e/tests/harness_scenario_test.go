@@ -39,6 +39,7 @@ type scenario struct {
 	deliveryURL string
 	app         *App
 	launched    []*App
+	pictured    bool
 }
 
 var unsafeInName = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
@@ -94,6 +95,11 @@ func newScenarioIn(t *testing.T, elevated bool, kind dirKind) *scenario {
 	t.Cleanup(func() {
 		if t.Failed() {
 			s.reportFailure()
+		} else if *flagRecord && !s.pictured {
+			host.screenshot(s.name)
+		}
+		if *flagRecord {
+			host.cut(s.name)
 		}
 		if left := leftovers(t, "after"); left != "" {
 			if !t.Failed() {
@@ -106,6 +112,15 @@ func newScenarioIn(t *testing.T, elevated bool, kind dirKind) *scenario {
 			os.RemoveAll(s.home)
 		}
 	})
+	if *flagRecord {
+		bar.newScenario()
+		// Windows draws the strip's new text a moment after it is set, and a film must not open on the test before.
+		time.Sleep(200 * time.Millisecond)
+		// The film starts only now, when the cleanup that ends it is in place.
+		if err := host.film(s.name); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if pretended("stuck", t) {
 		select {}
 	}
@@ -194,6 +209,9 @@ func (s *scenario) endRunIfStuck() {
 	var ended atomic.Bool
 	stuck := time.AfterFunc(limit, func() {
 		host.screenshot(s.name + "__stuck")
+		if *flagRecord {
+			host.cut(s.name)
+		}
 		// What a test prints when it ends by itself during the screenshot would land among the lines below and spoil its result and the next test's.
 		if ended.Load() {
 			return
@@ -239,9 +257,27 @@ func pretended(moment string, t *testing.T) bool {
 	return *flagDone == "" && *flagSpoil == moment+":"+t.Name()
 }
 
+// picture is for the moment that a test is about, and takes it in a recorded run only: any other run keeps pictures of failures.
+func (s *scenario) picture() {
+	if *flagRecord {
+		s.pictureAlways()
+	}
+}
+
+// pictureAlways is for the few moments that every run keeps, such as a console window that should not be on the screen.
+func (s *scenario) pictureAlways() {
+	// In a run that is not recorded, the picture of a failure takes this one's place.
+	s.pictured = *flagRecord
+	host.screenshot(s.name)
+}
+
 func (s *scenario) reportFailure() {
 	t := s.t
-	host.screenshot(s.name)
+	if s.pictured {
+		host.screenshot(s.name + "__failed")
+	} else {
+		host.screenshot(s.name)
+	}
 	if s.app != nil {
 		if state, err := s.app.State(); err == nil {
 			t.Logf("go-sing's log window at the time of the failure:\n%s", indent(lastLines(state.Logs, 40)))

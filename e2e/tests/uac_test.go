@@ -63,7 +63,13 @@ func TestElevationPromptAccepted(t *testing.T) {
 	}
 
 	app.mustPress("stop")
-	if _, asked := s.wait(6*time.Second, func() (bool, string) { return promptShown(t), "" }); asked {
+	_, asked := s.wait(6*time.Second, func() (bool, string) { return promptShown(t), "" })
+	if asked && *flagRecord {
+		// The prompt is on the screen a moment after its process is there.
+		time.Sleep(scaled(1500 * time.Millisecond))
+	}
+	s.picture()
+	if asked {
 		host.screenshot(s.name + "__second-prompt")
 		t.Errorf("stopping the VPN made Windows ask for elevation a second time")
 		s.answerPrompt("alt-y")

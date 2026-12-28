@@ -169,6 +169,14 @@ func (a *App) State() (State, error) {
 }
 
 func (a *App) post(path string, query url.Values, body string) (int, error) {
+	switch path {
+	case "/tap":
+		bar.say("press the %s button", query.Get("id")+query.Get("text"))
+	case "/tray":
+		bar.say("tray menu: %s", query.Get("label"))
+	case "/url":
+		bar.say("type %s into the URL field", strings.TrimSpace(body))
+	}
 	response, err := a.client.Post(a.control+path+"?"+query.Encode(), "text/plain", strings.NewReader(body))
 	if err != nil {
 		return 0, err

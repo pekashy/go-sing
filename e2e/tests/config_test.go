@@ -69,6 +69,7 @@ func TestBrokenSubscriptionKeepsTheWorkingConfig(t *testing.T) {
 				return s.content.Hits("/sub/broken") > 0, "no request arrived"
 			})
 			time.Sleep(scaled(3 * time.Second))
+			s.picture()
 
 			if now := s.readData("config.json"); now != good {
 				t.Errorf("the working config.json was replaced by the server's answer: %.80q", now)
@@ -136,6 +137,7 @@ func TestConfigChangeWhileTheVPNRuns(t *testing.T) {
 		return s.readData("config.json") == changed, "it holds: " + s.readData("config.json")
 	})
 	app.waitForLog(hint, 10*time.Second)
+	s.picture()
 	if now := s.singBoxes(); len(now) != 1 || now[0].PID != running.PID {
 		t.Errorf("the change of the config disturbed the sing-box that runs: %v", now)
 	}

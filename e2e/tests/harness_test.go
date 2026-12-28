@@ -24,13 +24,14 @@ var (
 	flagToken  = flag.String("e2e.token", "", "internal: the agent's access token")
 	flagParent = flag.Uint("e2e.parent", 0, "internal: the process the agent works for")
 
-	flagBin   = flag.String("e2e.bin", "", "directory with go-sing.exe, the OpenGL DLLs, fakebox.exe and the sing-box archive (default: next to this program)")
-	flagWork  = flag.String("e2e.work", "", "scratch directory (default: a 'work' directory next to the bin directory)")
-	flagLog   = flag.String("e2e.log", "", "write the test output to this file; the exit code goes to <file>.exit")
-	flagHost  = flag.String("e2e.host", "", "URL of the helper on the VM's host, for UAC key presses and screenshots")
-	flagScale = flag.Float64("e2e.scale", 1, "multiply every timeout by this factor, for slow machines")
-	flagDone  = flag.String("e2e.done", "", "a file that names the tests an earlier part of the run has finished, one a line; they do not run again")
-	flagSpoil = flag.String("e2e.spoil", "", `to try the restart of the machine: "after:<test>" or "before:<test>" counts as a process that cannot be ended, "stuck:<test>" as a test that does not end`)
+	flagBin    = flag.String("e2e.bin", "", "directory with go-sing.exe, the OpenGL DLLs, fakebox.exe and the sing-box archive (default: next to this program)")
+	flagWork   = flag.String("e2e.work", "", "scratch directory (default: a 'work' directory next to the bin directory)")
+	flagLog    = flag.String("e2e.log", "", "write the test output to this file; the exit code goes to <file>.exit")
+	flagHost   = flag.String("e2e.host", "", "URL of the helper on the VM's host, for UAC key presses and screenshots")
+	flagScale  = flag.Float64("e2e.scale", 1, "multiply every timeout by this factor, for slow machines")
+	flagDone   = flag.String("e2e.done", "", "a file that names the tests an earlier part of the run has finished, one a line; they do not run again")
+	flagSpoil  = flag.String("e2e.spoil", "", `to try the restart of the machine: "after:<test>" or "before:<test>" counts as a process that cannot be ended, "stuck:<test>" as a test that does not end`)
+	flagRecord = flag.Bool("e2e.record", false, "film every test and take a picture of the screen as it ends, with a strip on the screen that says what the test does and which go-sing and sing-box processes there are")
 )
 
 const (
@@ -44,6 +45,7 @@ const (
 var (
 	user  Sys = &localSys{}
 	admin Sys
+	agent *remoteSys
 	host  hostLink
 
 	binDir, workDir string
@@ -81,7 +83,7 @@ func runTests(m *testing.M) (code int) {
 		fmt.Fprintln(os.Stdout, "cannot run the end-to-end tests:", err)
 		return 2
 	}
-	defer admin.(*remoteSys).stop()
+	defer agent.stop()
 	if err := skipDone(); err != nil {
 		fmt.Fprintln(os.Stdout, "cannot run the end-to-end tests:", err)
 		return 2
@@ -155,13 +157,24 @@ func prepare() error {
 
 	host = hostLink{url: strings.TrimRight(*flagHost, "/"), client: &http.Client{Timeout: 30 * time.Second}}
 
-	agent, err := startAgent()
-	if err != nil {
+	if agent, err = startAgent(); err != nil {
 		return err
 	}
 	admin = agent
 	// A previous run that was cut short may have left the prompt switched on.
-	return admin.SetConsentPrompt(false)
+	if err := admin.SetConsentPrompt(false); err != nil {
+		return err
+	}
+	if *flagRecord {
+		if !host.available() {
+			return fmt.Errorf("-e2e.record needs the helper on the VM's host: run with -e2e.host")
+		}
+		if bar, err = startBar(); err != nil {
+			return err
+		}
+		user, admin = narrated{user, ""}, narrated{admin, " as administrator"}
+	}
+	return nil
 }
 
 func findInZip(archive []byte, baseName string) (string, []byte, error) {
@@ -210,11 +223,26 @@ func (h hostLink) get(path string, query url.Values) error {
 }
 
 func (h hostLink) pressKey(key string) error {
+	bar.say("press %s on the keyboard", key)
 	return h.get("/key", url.Values{"key": {key}})
 }
 
 func (h hostLink) screenshot(name string) {
-	if h.available() {
-		h.get("/screenshot", url.Values{"name": {name}})
+	if !h.available() {
+		return
 	}
+	if bar != nil {
+		bar.refresh()
+		// Windows draws the strip's new text a moment after it is set, and fades a window that closes.
+		time.Sleep(400 * time.Millisecond)
+	}
+	h.get("/screenshot", url.Values{"name": {name}})
+}
+
+func (h hostLink) film(name string) error {
+	return h.get("/film", url.Values{"name": {name}})
+}
+
+func (h hostLink) cut(name string) {
+	h.get("/cut", url.Values{"name": {name}})
 }

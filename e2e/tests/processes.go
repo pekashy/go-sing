@@ -41,6 +41,15 @@ type WaitResult struct {
 }
 
 func listProcesses() ([]Process, error) {
+	processes, err := processEntries()
+	for index := range processes {
+		processes[index].Path, processes[index].Elevated = processDetails(processes[index].PID)
+	}
+	return processes, err
+}
+
+// processEntries leaves out what only a handle to each process tells, which makes it cheap enough to call many times a second.
+func processEntries() ([]Process, error) {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return nil, fmt.Errorf("process snapshot: %w", err)
@@ -51,13 +60,11 @@ func listProcesses() ([]Process, error) {
 	entry.Size = uint32(unsafe.Sizeof(entry))
 	var processes []Process
 	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
-		process := Process{
+		processes = append(processes, Process{
 			PID:    entry.ProcessID,
 			Parent: entry.ParentProcessID,
 			Name:   windows.UTF16ToString(entry.ExeFile[:]),
-		}
-		process.Path, process.Elevated = processDetails(entry.ProcessID)
-		processes = append(processes, process)
+		})
 	}
 	if !errors.Is(err, windows.ERROR_NO_MORE_FILES) {
 		return nil, fmt.Errorf("process snapshot: %w", err)

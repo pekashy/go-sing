@@ -35,6 +35,7 @@ func TestNewSingBoxVersionIsInstalledAtLaunch(t *testing.T) {
 	s.eventually("the new version should be recorded", 15*time.Second, func() (bool, string) {
 		return s.savedAppConfig().CurrentSingBoxVersion == newVersion, "recorded: " + s.savedAppConfig().CurrentSingBoxVersion
 	})
+	s.picture()
 
 	app.waitForStart("Start", true)
 	app.mustPress("start")

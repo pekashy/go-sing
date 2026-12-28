@@ -68,7 +68,7 @@ func TestMouseClicksReachTheButtons(t *testing.T) {
 		click("start")
 		s.waitSingBoxRunning()
 		app.waitRunning()
-		host.screenshot(s.name)
+		s.pictureAlways()
 		click("stop")
 		s.waitNoSingBox("a mouse click on Stop should end sing-box")
 		app.waitStopped()
@@ -80,6 +80,7 @@ func TestTrayIconIsShown(t *testing.T) {
 	app := s.installed(fakeConfig("tray-icon", nil))
 	app.waitWindow(true, 20*time.Second)
 	time.Sleep(scaled(2 * time.Second))
+	s.pictureTray(app, false)
 
 	// The toolkit says so when it is handed an icon it cannot put in the notification area.
 	for _, line := range strings.Split(app.Stderr(), "\n") {
@@ -87,6 +88,33 @@ func TestTrayIconIsShown(t *testing.T) {
 			t.Errorf("go-sing has no usable icon for the notification area: %s", strings.TrimSpace(line))
 		}
 	}
+}
+
+// pictureTray shows what the tests otherwise read through go-sing's test hook: the icon among the notification area's hidden ones, and its menu.
+func (s *scenario) pictureTray(app *App, menu bool) {
+	s.t.Helper()
+	if !*flagRecord {
+		return
+	}
+	window := app.waitWindow(true, 20*time.Second)
+	// Windows key and B puts the keyboard on the arrow that opens the hidden icons, where the newest one comes first.
+	keys := []string{"meta_l-b", "ret"}
+	if menu {
+		keys = append(keys, "shift-f10")
+	}
+	for _, key := range keys {
+		host.pressKey(key)
+		time.Sleep(scaled(1500 * time.Millisecond))
+	}
+	s.picture()
+	if menu {
+		host.pressKey("esc")
+	}
+	// A click elsewhere closes the hidden icons whatever the keyboard is on by now.
+	if origin, err := user.ClientOrigin(window.Handle); err == nil {
+		user.Click(window.Handle, origin.X+200, origin.Y-12)
+	}
+	time.Sleep(scaled(time.Second))
 }
 
 // withRegionalFormat changes the user's regional format, from which the toolkit
@@ -114,6 +142,8 @@ func TestTrayMenuWhereWindowsIsNotSetToEnglish(t *testing.T) {
 	s := newScenario(t, false)
 	s.withRegionalFormat("ru-RU")
 	app := s.installed(fakeConfig("regional-format", nil))
+	// Fyne's own entry reaches the screen only in the menu that go-sing sets first, which the original program replaced at the first start.
+	s.pictureTray(app, true)
 	app.mustPress("start")
 	record := s.waitLaunches(1)[0]
 	state := app.waitRunning()
@@ -216,6 +246,7 @@ func TestStartupWithAFastSubscriptionServer(t *testing.T) {
 				}
 				return true, ""
 			})
+			s.picture()
 			app.quit(false)
 			app.waitExit(20 * time.Second)
 		}
