@@ -165,6 +165,14 @@ the endpoint stands for something a user can do.
   a moment ago. A port whose connection the program closed first is one that
   Windows itself keeps back for two minutes.
 
+  sing-box does not wait for Windows to finish the network device that it has
+  just made. On Windows 11 in GitHub Actions it once set the device up too early
+  and ended with `configure tun interface: Element not found`; go-sing showed
+  the error and was ready for another Start. So the tunnel tests start the VPN
+  with `tunnelScenario.start`, which presses Start again when sing-box ended
+  with that message and go-sing reported it, three times at most, and notes
+  each such try.
+
 ## Options
 
 | Variable | Effect |
@@ -201,6 +209,10 @@ result yet, so such a test costs only itself. The log and the summary then cover
 every part of the run, the summary says under `FRESH MACHINE` why each one was
 needed (`restarts.txt` in the results keeps that), and the run fails whatever its
 last part says.
+
+A test that passes can still have something to report, such as a sing-box that
+needed a second Start: it writes a line that starts with `NOTE:`
+(`scenario.note`), and the summary repeats these lines under `NOTE`.
 
 `run.sh` gives up, and the tests after the stop do not run, when a fresh machine
 adds no result, when five fresh machines were not enough, and with

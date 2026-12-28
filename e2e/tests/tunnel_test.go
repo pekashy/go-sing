@@ -88,6 +88,45 @@ func (ts *tunnelScenario) waitTrafficFlows() {
 	})
 }
 
+// sing-box does not wait for Windows to finish the network device that it has just made, and ends when it sets the device up too early.
+const deviceNotReady = "configure tun interface: Element not found"
+
+func (ts *tunnelScenario) deviceFailures() int {
+	ts.t.Helper()
+	state, err := ts.app.State()
+	if err != nil {
+		ts.t.Fatalf("go-sing does not answer: %v", err)
+	}
+	return strings.Count(state.Logs, deviceNotReady)
+}
+
+func (ts *tunnelScenario) start() {
+	ts.t.Helper()
+	ts.startBy(func() { ts.app.mustPress("start") })
+}
+
+func (ts *tunnelScenario) startBy(press func()) {
+	ts.t.Helper()
+	for try := 1; ; try++ {
+		failures := ts.deviceFailures()
+		press()
+		state := ts.app.waitForState("the window should show the VPN as running", 20*time.Second, func(state State) (bool, string) {
+			start, stop := state.Button("start"), state.Button("stop")
+			running := start.Text == "Start" && !start.Enabled && stop.Enabled
+			gaveUp := start.Enabled && !stop.Enabled && strings.Count(state.Logs, deviceNotReady) > failures &&
+				strings.Contains(state.Logs[strings.LastIndex(state.Logs, deviceNotReady):], "Error starting VPN")
+			return running || gaveUp, fmt.Sprintf("Start reads %q and enabled=%v, Stop enabled=%v", start.Text, start.Enabled, stop.Enabled)
+		})
+		if state.Button("stop").Enabled {
+			return
+		}
+		if try == 3 {
+			ts.t.Fatalf("sing-box ended by itself at each of %d tries: %s", try, deviceNotReady)
+		}
+		ts.note("sing-box ended by itself at try %d (%s), go-sing reported it, and Start is pressed again", try, deviceNotReady)
+	}
+}
+
 var singBoxLogLine = regexp.MustCompile(`(\d\d:\d\d:\d\d) (\w+) \[(\d+) ([^\]]*)\] (.*)$`)
 
 func (ts *tunnelScenario) storyOf(local string) []string {
@@ -149,8 +188,7 @@ func TestTunnelCarriesTraffic(t *testing.T) {
 		ts := newTunnelScenario(t, elevated)
 		app, tunnel := ts.app, ts.tunnel
 
-		app.mustPress("start")
-		app.waitRunning()
+		ts.start()
 		ts.waitTrafficFlows()
 		if tunnel.ConnectCount(tunnelWeb) == 0 {
 			t.Errorf("the request was answered, but not by way of sing-box's outbound")
@@ -189,8 +227,7 @@ func TestTunnelCarriesTraffic(t *testing.T) {
 func TestTunnelSurvivesManyConnections(t *testing.T) {
 	modes(t, func(t *testing.T, elevated bool) {
 		ts := newTunnelScenario(t, elevated)
-		ts.app.mustPress("start")
-		ts.app.waitRunning()
+		ts.start()
 		ts.waitTrafficFlows()
 
 		// If go-sing reads sing-box's log lines too slowly, sing-box blocks on writing them and stops carrying traffic.
@@ -230,10 +267,11 @@ func TestTunnelComesBackAfterRestart(t *testing.T) {
 	modes(t, func(t *testing.T, elevated bool) {
 		ts := newTunnelScenario(t, elevated)
 		for round := 1; round <= 2; round++ {
-			ts.eventually(fmt.Sprintf("round %d: Start should be usable", round), 20*time.Second, func() (bool, string) {
-				return ts.app.press("start"), "it stays disabled"
+			ts.startBy(func() {
+				ts.eventually(fmt.Sprintf("round %d: Start should be usable", round), 20*time.Second, func() (bool, string) {
+					return ts.app.press("start"), "it stays disabled"
+				})
 			})
-			ts.app.waitRunning()
 			ts.waitTrafficFlows()
 			ts.app.mustPress("stop")
 			ts.waitTunnelGone()
@@ -245,8 +283,7 @@ func TestTunnelComesBackAfterRestart(t *testing.T) {
 func testQuitTakesTheTunnelDown(t *testing.T, fromTray bool) {
 	modes(t, func(t *testing.T, elevated bool) {
 		ts := newTunnelScenario(t, elevated)
-		ts.app.mustPress("start")
-		ts.app.waitRunning()
+		ts.start()
 		ts.waitTrafficFlows()
 
 		ts.app.quit(fromTray)
@@ -261,8 +298,7 @@ func TestTrayQuitTakesTheTunnelDown(t *testing.T)   { testQuitTakesTheTunnelDown
 func TestKillingGoSingTakesTheTunnelDown(t *testing.T) {
 	modes(t, func(t *testing.T, elevated bool) {
 		ts := newTunnelScenario(t, elevated)
-		ts.app.mustPress("start")
-		ts.app.waitRunning()
+		ts.start()
 		ts.waitTrafficFlows()
 
 		ts.app.kill()
