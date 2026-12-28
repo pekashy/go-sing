@@ -212,8 +212,8 @@ func TestTaskkillWithoutForce(t *testing.T) {
 }
 
 // TestHiddenWindowsAskedToClose is about tools that end a program by asking each of
-// its windows to close: go-sing has two hidden ones for its tray icon, and the
-// toolkit ends the program when either of them goes.
+// its windows to close: go-sing has two hidden ones for its tray icon, and a request
+// to either must end go-sing with the VPN down.
 func TestHiddenWindowsAskedToClose(t *testing.T) {
 	for _, which := range []struct {
 		name  string

@@ -43,7 +43,6 @@ func (o *outbox) signal() {
 	}
 }
 
-// take also returns how many lines were dropped before the ones it returns.
 func (o *outbox) take() (lines []string, skipped int, more bool) {
 	for {
 		o.mu.Lock()

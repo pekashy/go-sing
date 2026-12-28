@@ -219,8 +219,7 @@ func (c *Controller) runSession(launching context.Context, ended chan struct{}) 
 	c.wakeInstaller()
 }
 
-// The line that superviseSession returns tells the user how the session went.
-func (c *Controller) superviseSession(launching context.Context) string {
+func (c *Controller) superviseSession(launching context.Context) (outcomeForUser string) {
 	if !isElevated() {
 		c.logger.Log("Admin privileges required, launching sing-box with elevation...")
 	}

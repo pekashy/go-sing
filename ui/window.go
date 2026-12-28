@@ -124,7 +124,7 @@ func (a *App) updateButtonStates() {
 	a.updateTrayItems(label, startEnabled, stopEnabled)
 }
 
-// startButton is what the Start button reads, as it doubles as the status display, and whether it can be pressed.
+// The Start button doubles as the status display.
 func startButton(status vpn.Status, haveConfig func() bool) (label string, enabled bool) {
 	switch {
 	case status.State == vpn.Starting:

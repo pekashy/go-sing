@@ -98,8 +98,7 @@ func (a *App) automationState(w http.ResponseWriter, _ *http.Request) {
 	json.NewEncoder(w).Encode(state)
 }
 
-// automationTap presses the button named by ?id=... or labelled ?text=..., as a
-// click would: a disabled button refuses.
+// A disabled button refuses the tap, as it would a click.
 func (a *App) automationTap(w http.ResponseWriter, r *http.Request) {
 	id, text := r.URL.Query().Get("id"), r.URL.Query().Get("text")
 	status := http.StatusNotFound
@@ -123,7 +122,6 @@ func (a *App) automationTap(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(status)
 }
 
-// automationTray chooses the tray menu item whose label starts with ?label=...
 func (a *App) automationTray(w http.ResponseWriter, r *http.Request) {
 	label := r.URL.Query().Get("label")
 	status := http.StatusNotFound

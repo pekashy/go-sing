@@ -26,7 +26,7 @@ func (a *App) setupSystemTray() {
 	)
 	desk.SetSystemTrayMenu(a.trayMenu)
 
-	// The toolkit ends the app when its hidden window is asked to close, which would leave the VPN up.
+	// The toolkit's own answer to a close request for its hidden window does not get as far as ending go-sing, and the VPN stays up.
 	for _, window := range a.fyneApp.Driver().AllWindows() {
 		if window.Title() == "SystrayMonitor" {
 			window.SetCloseIntercept(a.handleQuit)

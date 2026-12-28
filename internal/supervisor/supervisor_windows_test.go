@@ -179,8 +179,7 @@ func alive(pid int) bool {
 	return state == uint32(windows.WAIT_TIMEOUT)
 }
 
-// await also returns the log lines that came before the event.
-func await(t *testing.T, session *Session, kind string) (Event, []string) {
+func await(t *testing.T, session *Session, kind string) (found Event, logBefore []string) {
 	t.Helper()
 	var lines []string
 	timeout := time.After(patience)
