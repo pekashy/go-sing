@@ -221,13 +221,15 @@ says so under `STOPPED EARLY` (`stopped.txt` in the results keeps that).
 
 To try all this, `-e2e.spoil=stuck:<test>` makes that test hang and shortens the
 wait for it to 15 seconds, `-e2e.spoil=after:<test>` makes the test program act
-as if that test had left such a process, and `-e2e.spoil=before:<test>` as if one
-were found when that test starts.
+as if that test had left such a process, `-e2e.spoil=before:<test>` as if one
+were found when that test starts, and `-e2e.spoil=device:<test>` as if that
+tunnel test had found the network device still there.
 
 `run.sh` ends a run when the VM has stopped, or has not answered for ten minutes.
-It then writes into the log what QEMU says of the machine, whether its SSH port
-still answers and what its screen reads, and keeps the screen as
-`screens/vm-does-not-answer.png`.
+Of a VM that does not answer it then writes into the log what QEMU says of the
+machine, whether its SSH port still answers and what its screen reads, and keeps
+the screen as `screens/vm-does-not-answer.png`; of a VM that has stopped, the end
+of what QEMU wrote.
 
 ## A film and a picture of every test
 

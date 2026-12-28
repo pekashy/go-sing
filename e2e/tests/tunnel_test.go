@@ -68,7 +68,7 @@ func newTunnelScenario(t *testing.T, elevated bool) *tunnelScenario {
 	}
 	t.Cleanup(tunnel.Close)
 	// A sing-box that was ended by force gives up its network device a while later, and until then no other can make one of that name.
-	if _, gone := s.wait(90*time.Second, func() (bool, string) { return !tunnelDeviceExists(), "" }); !gone {
+	if _, gone := s.wait(90*time.Second, func() (bool, string) { return !tunnelDeviceExists(), "" }); !gone || pretended("device", t) {
 		s.endRunOnSpoiledMachine("the network device "+tunInterface, false)
 	}
 	if body, err := fetch("http://"+tunnelWeb+"/", scaled(3*time.Second)); err == nil {

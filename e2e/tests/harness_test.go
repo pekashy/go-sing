@@ -30,7 +30,7 @@ var (
 	flagHost   = flag.String("e2e.host", "", "URL of the helper on the VM's host, for UAC key presses and screenshots")
 	flagScale  = flag.Float64("e2e.scale", 1, "multiply every timeout by this factor, for slow machines")
 	flagDone   = flag.String("e2e.done", "", "a file that names the tests an earlier part of the run has finished, one a line; they do not run again")
-	flagSpoil  = flag.String("e2e.spoil", "", `to try the restart of the machine: "after:<test>" or "before:<test>" counts as a process that cannot be ended, "stuck:<test>" as a test that does not end`)
+	flagSpoil  = flag.String("e2e.spoil", "", `to try the restart of the machine: "after:<test>" or "before:<test>" counts as a process that cannot be ended, "device:<test>" as a tunnel device that stays, "stuck:<test>" as a test that does not end`)
 	flagRecord = flag.Bool("e2e.record", false, "film every test and take a picture of the screen as it ends, with a strip on the screen that says what the test does and which go-sing and sing-box processes there are")
 )
 

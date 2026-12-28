@@ -230,9 +230,13 @@ func (s *scenario) endRunIfStuck() {
 	})
 }
 
-// endRunOnSpoiledMachine keeps what a test left and nothing can remove from failing every test that follows.
+// What a test left and nothing can remove would fail every test that follows, so the run goes on in a fresh machine.
 func (s *scenario) endRunOnSpoiledMachine(left string, byThisTest bool) {
 	host.screenshot(s.name + "__spoiled")
+	if *flagRecord {
+		// A film that is still rolling would go on through the start of the fresh machine.
+		host.cut(s.name)
+	}
 	if byThisTest {
 		fmt.Printf("    %s cannot be ended after %s, so the run stops here\n", left, s.t.Name())
 		printResult(fmt.Sprintf("--- FAIL: %s (%.2fs)", s.t.Name(), time.Since(s.started).Seconds()))
