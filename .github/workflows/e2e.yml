@@ -120,7 +120,8 @@ jobs:
             for n in 1 2 3 4 5; do
               python3 e2e/vm/summary.py --failure "$n" "$1" > "$RUNNER_TEMP/failure.txt" || break
               { echo '```'; cat "$RUNNER_TEMP/failure.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-              # A comma or a colon would end the title.
+              # GitHub keeps 4096 bytes of an annotation, and a comma or a colon would end its title.
+              python3 e2e/vm/summary.py --failure "$n" "$1" 3900 > "$RUNNER_TEMP/failure.txt"
               title="$(head -n 1 "$RUNNER_TEMP/failure.txt" | sed -e 's/%/%25/g' -e 's/,/%2C/g' -e 's/:/%3A/g')"
               annotate error "${{ matrix.target }} $title" "$RUNNER_TEMP/failure.txt" 200
             done

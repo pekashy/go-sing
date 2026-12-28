@@ -252,7 +252,9 @@ cache stores it.
 The run's page shows the summary of each job and what each of the first five
 failed tests wrote (`summary.py --failure <n>`): what it expected, then go-sing's
 log window, its standard error, the end of `sing-box.log` and the processes. The
-whole log and the screenshots are in the job's uploaded results.
+job's summary has that whole; the annotation, which can be read without signing
+in, has it cut to the 4096 bytes that GitHub keeps of one, each part keeping its
+end. The whole log and the screenshots are in the job's uploaded results.
 
 A Windows that does not come up, or that stops answering, cannot be asked why. So
 wherever the scripts give up waiting for it (an installation that has not
