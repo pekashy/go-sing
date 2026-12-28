@@ -47,6 +47,10 @@ func newTunnelScenario(t *testing.T, elevated bool) *tunnelScenario {
 		t.Fatal(err)
 	}
 	t.Cleanup(tunnel.Close)
+	// A sing-box that was ended by force gives up its network device a while later, and until then no other can make one of that name.
+	s.eventually("the network device of an earlier scenario should be gone", 90*time.Second, func() (bool, string) {
+		return !tunnelDeviceExists(), "the device " + tunInterface + " still exists"
+	})
 	if body, err := fetch("http://"+tunnelWeb+"/", scaled(3*time.Second)); err == nil {
 		t.Fatalf("the address that should exist only behind the VPN answers without it: %q", body)
 	}
