@@ -111,19 +111,22 @@ jobs:
       - name: Summarise
         if: always()
         run: |
-          annotate() { # annotate <level> <title> <file> <lines>
-            [ -f "$3" ] || return 0
-            echo "::$1 title=$2::$(tail -n "$4" "$3" | python3 -c 'import sys; print(sys.stdin.read().replace("%", "%25").replace("\r", "").replace("\n", "%0A"))')"
+          annotate() { # annotate <level> <title> <file> [lines]
+            python3 e2e/vm/annotate.py "$@" || echo "::warning title=${{ matrix.target }} summary::annotate.py ended with $?"
           }
-          failed() { # failed <test.json>: what the first failed tests wrote, where it can be read without the log
-            local n title
+          failed() { # failed <test.json>: what the first tests that failed wrote, where it can be read without the log
+            local n status
             for n in 1 2 3 4 5; do
-              python3 e2e/vm/summary.py --failure "$n" "$1" > "$RUNNER_TEMP/failure.txt" || break
+              status=0
+              { python3 e2e/vm/summary.py --failure "$n" "$1" > "$RUNNER_TEMP/failure.txt" \
+                  && python3 e2e/vm/summary.py --failure "$n" "$1" 3900 > "$RUNNER_TEMP/failure-short.txt"; } || status=$?
+              if [ "$status" != 0 ]; then
+                # 3 says that fewer tests failed; anything else is a fault of the script, which must not fail a run that passed.
+                [ "$status" = 3 ] || echo "::warning title=${{ matrix.target }} summary::summary.py --failure $n ended with $status"
+                break
+              fi
               { echo '```'; cat "$RUNNER_TEMP/failure.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-              # GitHub keeps 4096 bytes of an annotation, and a comma or a colon would end its title.
-              python3 e2e/vm/summary.py --failure "$n" "$1" 3900 > "$RUNNER_TEMP/failure.txt"
-              title="$(head -n 1 "$RUNNER_TEMP/failure.txt" | sed -e 's/%/%25/g' -e 's/,/%2C/g' -e 's/:/%3A/g')"
-              annotate error "${{ matrix.target }} $title" "$RUNNER_TEMP/failure.txt" 200
+              annotate error "${{ matrix.target }} $(head -n 1 "$RUNNER_TEMP/failure-short.txt")" "$RUNNER_TEMP/failure-short.txt"
             done
           }
           # What Windows makes of the machine depends on the runner's processor, which differs from run to run.

@@ -3,8 +3,8 @@
 
 usage: summary.py <test.json>
        summary.py --done <test.json>          the tests that need not run again, one name a line
-       summary.py --failure <n> <test.json> [bytes]   what the n-th failed test wrote, cut to fit that many bytes;
-                                                      exit code 1 when fewer tests failed
+       summary.py --failure <n> <test.json> [bytes]   what the n-th test that failed wrote, cut to fit that many bytes;
+                                                      exit code 3 when fewer tests failed
 
 A run that went on in a fresh machine has the output of every part in the file; a
 test's last result counts. Beside the file, restarts.txt says why each fresh
@@ -51,9 +51,13 @@ def summarise(results, restarts, stopped):
     print(f"{count('pass')} passed, {count('fail')} failed, {count('skip')} skipped{machines}{early}")
 
 
+def size(line):
+    return len(line.encode()) + 1
+
+
 def fitted(parts, room):
-    """Cuts the parts of a report to room bytes together: a part keeps its first line and, of the rest, the end."""
-    sizes = [sum(len(line.encode()) + 1 for line in part) for part in parts]
+    # A log says at its end what went wrong, so a part that is too long for its share of the bytes loses its middle.
+    sizes = [sum(size(line) for line in part) for part in parts]
     share, waiting = room, sorted(range(len(parts)), key=lambda i: sizes[i])
     while waiting:
         # What a short part leaves of its share goes to the longer ones.
@@ -63,18 +67,22 @@ def fitted(parts, room):
         room -= sizes[waiting.pop(0)]
     for i in waiting:
         first, rest, kept = parts[i][0], parts[i][1:], []
-        left = share - len(first.encode()) - 40
-        while rest and left >= len(rest[-1].encode()) + 1:
-            left -= len(rest[-1].encode()) + 1
+        mark = 40 if rest else 0
+        if size(first) > share - mark:
+            first = first.encode()[:max(share - mark - 5, 0)].decode(errors="ignore") + " ..."
+        left = share - size(first) - mark
+        while rest and left >= size(rest[-1]):
+            left -= size(rest[-1])
             kept.insert(0, rest.pop())
         parts[i] = [first] + ([f"        ... ({len(rest)} lines left out)"] if rest else []) + kept
     return parts
 
 
 def failure(path, n, room=None):
-    failed = sorted(name for name, action in leaves_of(results_in(path)).items() if action == "fail")
+    # In the order in which the tests ran, so that the failure that others followed from is among the first.
+    failed = [name for name, action in leaves_of(results_in(path)).items() if action == "fail"]
     if n > len(failed):
-        return 1
+        return 3
     name, wrote = failed[n - 1], []
     for event in events_in(path):
         if event["Test"] != name:
@@ -91,7 +99,7 @@ def failure(path, n, room=None):
         # A line that names its place in a source file starts a part: the failed check, go-sing's log window, sing-box's log and so on.
         if not parts or re.match(r"\s+\w+\.go:\d+: ", line):
             parts.append([])
-        parts[-1].append(line[:600] if not parts[-1] else line[:300])
+        parts[-1].append(line if room is None else line[:300 if parts[-1] else 600])
     if room is not None:
         parts = fitted(parts, room - len(title.encode()) - 1)
     print(title)
