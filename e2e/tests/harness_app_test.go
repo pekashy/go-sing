@@ -350,7 +350,7 @@ func (a *App) responsive() (bool, string) {
 		return false, err.Error()
 	}
 	if !alive {
-		return false, "the window does not take messages (Windows shows it as \"Not responding\")"
+		return false, fmt.Sprintf("the window took no message for %v (Windows shows such a window as \"Not responding\")", scaled(3*time.Second))
 	}
 	if _, err := a.State(); err != nil {
 		return false, "the user interface thread does not answer: " + err.Error()

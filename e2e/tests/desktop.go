@@ -79,11 +79,11 @@ func minimizeWindow(handle uintptr) error {
 	return nil
 }
 
-// windowResponds tells whether the window's thread still takes messages; a window
-// that does not is the one Windows greys out as "Not responding".
+// windowResponds tells whether the window's thread takes a message within the timeout;
+// it does not ask Windows whether the window hangs, which Windows says after five seconds, however slow the machine is.
 func windowResponds(handle uintptr, timeout time.Duration) bool {
 	var result uintptr
-	ret, _, _ := procSendMessageTimeoutW.Call(handle, wmNull, 0, 0, smtoAbortIfHung,
+	ret, _, _ := procSendMessageTimeoutW.Call(handle, wmNull, 0, 0, smtoNormal,
 		uintptr(timeout.Milliseconds()), uintptr(unsafe.Pointer(&result)))
 	return ret != 0
 }

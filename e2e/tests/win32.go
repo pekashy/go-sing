@@ -43,6 +43,7 @@ const (
 	wmSysCommand = 0x0112
 	scMinimize   = 0xF020
 
+	smtoNormal      = 0x0000
 	smtoAbortIfHung = 0x0002
 
 	tbGetButton   = 0x0417
