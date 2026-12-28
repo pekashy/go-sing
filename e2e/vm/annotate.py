@@ -3,9 +3,8 @@
 
 usage: annotate.py <notice|warning|error> <title> <file> [lines]
 
-An annotation shows on the run's page without opening the log, and it can be read
-without signing in. GitHub keeps 4096 characters of one and drops the rest, so what
-is left out here is the start: a log says at its end what went wrong.
+GitHub keeps 4096 characters of an annotation and drops the rest, so what is left
+out here is the start: a log says at its end what went wrong.
 """
 import sys
 
@@ -23,12 +22,15 @@ def escaped(text, title=False):
 def annotation(level, title, text, lines=None):
     kept = text.replace("\r", "").rstrip("\n").split("\n")
     if lines is not None:
-        kept = kept[-lines:]
+        kept = kept[max(len(kept) - lines, 0):]
     text = "\n".join(kept)
     if len(text) > ROOM:
-        text = text[-ROOM:]
-        # The first line that is left is whole.
-        text = "...\n" + text[text.find("\n") + 1:]
+        mark = "...\n"
+        tail = text[len(mark) - ROOM:]
+        # The start of a line that the cut went through says little, unless that line is all there is.
+        if text[-len(tail) - 1] != "\n" and "\n" in tail:
+            tail = tail[tail.find("\n") + 1:]
+        text = mark + tail
     return f"::{level} title={escaped(title, True)}::{escaped(text)}"
 
 

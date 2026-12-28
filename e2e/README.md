@@ -285,9 +285,11 @@ tests that failed wrote, in the order in which they ran (`summary.py --failure
 <n>`): what it expected, then go-sing's log window, its standard error, the end
 of `sing-box.log` and the processes. The job's summary has that whole; the
 annotation, which can be read without signing in, has it cut to fit the 4096
-characters that GitHub keeps of one, each part keeping its end. The other
-annotations are the end of a log (`annotate.py`), cut in the same way from the
-front. The whole log and the screenshots are in the job's uploaded results.
+characters that GitHub keeps of one: a part that is too long keeps its first line
+and its last lines, and where there are more parts than can say anything, the
+last ones are left out. The other annotations are the end of a log
+(`annotate.py`). The whole log and the screenshots are in the job's uploaded
+results.
 
 A Windows that does not come up, or that stops answering, cannot be asked why. So
 wherever the scripts give up waiting for it (an installation that has not

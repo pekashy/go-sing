@@ -114,7 +114,7 @@ jobs:
           annotate() { # annotate <level> <title> <file> [lines]
             python3 e2e/vm/annotate.py "$@" || echo "::warning title=${{ matrix.target }} summary::annotate.py ended with $?"
           }
-          failed() { # failed <test.json>: what the first tests that failed wrote, where it can be read without the log
+          failed() { # failed <test.json>
             local n status
             for n in 1 2 3 4 5; do
               status=0
@@ -145,9 +145,12 @@ jobs:
           elif [ -f "$RUNNER_TEMP/tests.log" ]; then
             echo 'The test run was cut off.' >> "$GITHUB_STEP_SUMMARY"
             if [ -n "$results" ] && [ -s "$results/test.json" ]; then
-              python3 e2e/vm/summary.py "$results/test.json" > "$RUNNER_TEMP/so-far.txt"
-              { echo '```'; cat "$RUNNER_TEMP/so-far.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-              annotate notice "${{ matrix.target }} results before the run was cut off" "$RUNNER_TEMP/so-far.txt" 60
+              if python3 e2e/vm/summary.py "$results/test.json" > "$RUNNER_TEMP/so-far.txt"; then
+                { echo '```'; cat "$RUNNER_TEMP/so-far.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+                annotate notice "${{ matrix.target }} results before the run was cut off" "$RUNNER_TEMP/so-far.txt" 60
+              else
+                echo "::warning title=${{ matrix.target }} summary::summary.py ended with $?"
+              fi
               failed "$results/test.json"
             fi
             annotate error "${{ matrix.target }} test run" "$RUNNER_TEMP/tests.log" 40

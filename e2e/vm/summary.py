@@ -66,9 +66,17 @@ def size(line):
     return len(line.encode()) + 1
 
 
+def cut(line, room):
+    return line.encode()[:max(room - 5, 0)].decode(errors="ignore") + " ..."
+
+
 def fitted(parts, room):
+    most = max(room // 100, 1)
+    if len(parts) > most and sum(size(line) for part in parts for line in part) > room:
+        # A part says nothing in under a hundred bytes, so the last parts give way to the first.
+        parts = parts[:most - 1] + [[f"... ({len(parts) - most + 1} more left out)"]]
     # A log says at its end what went wrong, so a part that is too long for its share of the bytes loses its middle.
-    sizes = [sum(size(line) for line in part) for part in parts]
+    parts, sizes = list(parts), [sum(size(line) for line in part) for part in parts]
     share, waiting = room, sorted(range(len(parts)), key=lambda i: sizes[i])
     while waiting:
         # What a short part leaves of its share goes to the longer ones.
@@ -80,11 +88,13 @@ def fitted(parts, room):
         first, rest, kept = parts[i][0], parts[i][1:], []
         mark = 40 if rest else 0
         if size(first) > share - mark:
-            first = first.encode()[:max(share - mark - 5, 0)].decode(errors="ignore") + " ..."
+            first = cut(first, share - mark)
         left = share - size(first) - mark
         while rest and left >= size(rest[-1]):
             left -= size(rest[-1])
             kept.insert(0, rest.pop())
+        if rest and left >= 40:
+            kept.insert(0, cut(rest.pop(), left))
         parts[i] = [first] + ([f"        ... ({len(rest)} lines left out)"] if rest else []) + kept
     return parts
 
@@ -137,7 +147,7 @@ def done(results):
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--done":
         done(results_in(sys.argv[2]))
-    elif len(sys.argv) in (4, 5) and sys.argv[1] == "--failure" and sys.argv[2].isdigit() and int(sys.argv[2]) > 0:
+    elif len(sys.argv) in (4, 5) and sys.argv[1] == "--failure" and all(n.isdigit() for n in sys.argv[2:3] + sys.argv[4:]) and int(sys.argv[2]) > 0:
         sys.exit(failure(sys.argv[3], int(sys.argv[2]), int(sys.argv[4]) if len(sys.argv) == 5 else None))
     elif len(sys.argv) == 2:
         summarise(results_in(sys.argv[1]), notes_beside(sys.argv[1], "restarts.txt"), notes_beside(sys.argv[1], "stopped.txt"),
