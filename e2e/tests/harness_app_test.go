@@ -345,12 +345,13 @@ func (a *App) responsive() (bool, string) {
 	if !ok {
 		return false, "go-sing has no window"
 	}
-	alive, err := admin.WindowResponds(window.Handle, scaled(3*time.Second))
+	patience := scaled(3 * time.Second)
+	alive, err := admin.WindowResponds(window.Handle, patience)
 	if err != nil {
 		return false, err.Error()
 	}
 	if !alive {
-		return false, fmt.Sprintf("the window took no message for %v (Windows shows such a window as \"Not responding\")", scaled(3*time.Second))
+		return false, fmt.Sprintf("the window took no message for %v (Windows shows such a window as \"Not responding\")", patience)
 	}
 	if _, err := a.State(); err != nil {
 		return false, "the user interface thread does not answer: " + err.Error()

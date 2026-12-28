@@ -79,8 +79,7 @@ func minimizeWindow(handle uintptr) error {
 	return nil
 }
 
-// windowResponds tells whether the window's thread takes a message within the timeout;
-// it does not ask Windows whether the window hangs, which Windows says after five seconds, however slow the machine is.
+// Windows calls a window hung after five seconds however slow the machine is, so the window itself is asked, and given the caller's time.
 func windowResponds(handle uintptr, timeout time.Duration) bool {
 	var result uintptr
 	ret, _, _ := procSendMessageTimeoutW.Call(handle, wmNull, 0, 0, smtoNormal,

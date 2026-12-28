@@ -75,7 +75,8 @@ func TestWindowOpensAlthoughDeliveryServerIsSilent(t *testing.T) {
 		time.Sleep(scaled(7 * time.Second))
 		s.picture()
 	}
-	s.eventually("the window should react", 10*time.Second, app.responsive)
+	// The last look may itself wait three seconds for the window, which makes ten together.
+	s.eventually("the window should react", 7*time.Second, app.responsive)
 	s.pictureAlways()
 }
 
