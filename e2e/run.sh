@@ -67,12 +67,10 @@ fi
 cp "$singbox" "$stage/"
 
 # --- the VM -----------------------------------------------------------------------------
-started_vm=""
 if [ -n "${GOSING_VM_REUSE:-}" ] && vm_running; then
     log "using the running VM"
 else
     "$VM_LIB_DIR/vm.sh" "$TARGET" up
-    started_vm=1
 fi
 
 agent_pid=""
@@ -80,7 +78,7 @@ tail_pid=""
 cleanup() {
     [ -n "$tail_pid" ] && kill "$tail_pid" 2>/dev/null || true
     [ -n "$agent_pid" ] && kill "$agent_pid" 2>/dev/null || true
-    if [ -n "$started_vm" ] && [ -z "${GOSING_VM_REUSE:-}" ]; then
+    if [ -z "${GOSING_VM_REUSE:-}" ]; then
         "$VM_LIB_DIR/vm.sh" "$TARGET" down || true
     fi
 }
@@ -97,7 +95,7 @@ cp "$VM_LIB_DIR/start-tests.ps1" "$stage/"
 : > "$stage/done.txt"
 : > "$results/test.log"
 : > "$results/test.json"
-rm -f "$results/restarts.txt"
+rm -f "$results/restarts.txt" "$results/stopped.txt" "$results/summary.txt"
 
 # A VM that has crashed or frozen must end the run, not hold it until somebody looks.
 silence_limit=600
@@ -108,12 +106,12 @@ progress() {
                       else { "died" }' 2>/dev/null | tr -d '\r' || true
 }
 
-# run_part [flags for the test program]: runs the test program in the VM to its end,
-# adds what it wrote to the results, and sets $status to its exit code and
-# $stop_reason to what the log says about a run that stopped early.
+# run_part [flags for the test program] sets $status to the program's exit code
+# and $stop_reason to what its log says about a run that stopped early.
 run_part() {
     {
-        printf '%s ' -test.v -test.timeout=180m \
+        # In this mode a subtest's result is in the log when the subtest ends, so a run that is cut short keeps it.
+        printf '%s ' -test.v=test2json -test.timeout=180m \
             '-e2e.log=C:\e2e\results\test.log' "-e2e.host=http://10.0.2.2:$agent_port" "-e2e.scale=$scale"
         if [ -s "$stage/done.txt" ]; then
             printf '%s ' '-e2e.done=C:\e2e\bin\done.txt'
@@ -133,8 +131,8 @@ run_part() {
     log "running the tests (log: $results/test.log)"
     vm_ssh 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\e2e\bin\start-tests.ps1'
     vm_ssh 'while (-not (Test-Path C:\e2e\results\test.log)) { Start-Sleep -Milliseconds 500 }
-            Get-Content C:\e2e\results\test.log -Wait -Encoding UTF8' 2>/dev/null \
-        | grep --line-buffered -E '^(=== RUN|--- |\s+--- |PASS|FAIL|ok|panic)' &
+            Get-Content C:\e2e\results\test.log -Wait -Encoding UTF8 | ForEach-Object { $_.TrimStart([char]22) }' 2>/dev/null \
+        | grep -a --line-buffered -E '^(=== RUN|--- |PASS|FAIL|ok|panic)' &
     tail_pid=$!
 
     status=""
@@ -173,9 +171,10 @@ run_part() {
     fi
     stop_reason=""
     if [ -f "$results/part.log" ]; then
-        stop_reason="$(grep -F 'so the run stops' "$results/part.log" | tail -1 \
+        stop_reason="$(grep -a -F 'so the run stops' "$results/part.log" | tail -1 \
             | sed -e 's/^ *//' -e 's/^FAIL: //' -e 's/; the stacks of all goroutines follow$//' | tr -d '\r' || true)"
-        cat "$results/part.log" >> "$results/test.log"
+        # The byte that marks a line for test2json is of no use to a reader.
+        LC_ALL=C tr -d '\026' < "$results/part.log" >> "$results/test.log"
         (cd "$REPO_DIR" && go tool test2json -t < "$results/part.log" >> "$results/test.json") || true
         rm -f "$results/part.log"
     fi
@@ -186,8 +185,12 @@ run_part() {
 
 # A test that hangs, or that leaves a process nothing can end, costs only itself:
 # the tests without a result yet run in a fresh machine.
-max_restarts=20
+max_restarts=5
 restarts=0
+give_up() { # give_up <why the tests after the stop did not run>
+    log "the tests after it were not run: $1"
+    echo "$stop_reason; the tests after it were not run: $1" > "$results/stopped.txt"
+}
 while :; do
     run_part "$@"
     case "$status" in
@@ -196,18 +199,19 @@ while :; do
         *) break ;;
     esac
     log "$stop_reason"
-    if [ -z "$started_vm" ] || [ -n "${GOSING_VM_REUSE:-}" ]; then
-        log "the tests after it were not run: with GOSING_VM_REUSE the VM is not this run's to restart"
+    if [ -n "${GOSING_VM_REUSE:-}" ]; then
+        give_up "with GOSING_VM_REUSE the VM is not this run's to restart"
         break
     fi
-    had="$(wc -l < "$stage/done.txt")"
+    had="$(cat "$stage/done.txt")"
     python3 "$VM_LIB_DIR/summary.py" --done "$results/test.json" > "$stage/done.txt"
-    if [ "$(wc -l < "$stage/done.txt")" -le "$had" ]; then
-        log "the tests after it were not run: no test got a result since the machine was started"
+    # The list is compared and not counted: a test that finishes takes the place of its subtests in it.
+    if [ "$(cat "$stage/done.txt")" = "$had" ]; then
+        give_up "no test got a result since the machine was started"
         break
     fi
     if [ "$restarts" -ge "$max_restarts" ]; then
-        log "the tests after it were not run: $max_restarts fresh machines were not enough"
+        give_up "$max_restarts fresh machines were not enough"
         break
     fi
     restarts=$((restarts + 1))
@@ -215,10 +219,21 @@ while :; do
     echo "[vm] the run goes on in a fresh machine with the tests that have no result yet" >> "$results/test.log"
     log "going on in a fresh machine with the tests that have no result yet (restart $restarts)"
     "$VM_LIB_DIR/vm.sh" "$TARGET" kill
-    "$VM_LIB_DIR/vm.sh" "$TARGET" up
+    # A disk kept with GOSING_VM_KEEP holds what the test that was cut short left on it.
+    GOSING_VM_KEEP="" "$VM_LIB_DIR/vm.sh" "$TARGET" up
 done
 
-python3 "$VM_LIB_DIR/summary.py" "$results/test.json" || true
+# A test program that could not run its tests, or that panicked, says why in its log only.
+case "$status" in
+    0|1|3|4) ;;
+    *)
+        why="$(grep -a -E '^(cannot run the end-to-end tests:|panic:|fatal error:)' "$results/test.log" | tail -1 | tr -d '\r' || true)"
+        echo "the test program ended with exit code $status: ${why:-its log does not say why}" > "$results/stopped.txt"
+        ;;
+esac
+
+# The file tells a run that reached its end from one that was cut off, as the workflow needs to know.
+python3 "$VM_LIB_DIR/summary.py" "$results/test.json" | tee "$results/summary.txt" || true
 log "results: $results"
 if [ "$restarts" -gt 0 ]; then
     log "the run needed $restarts fresh machine(s), so it fails whatever the last part says"

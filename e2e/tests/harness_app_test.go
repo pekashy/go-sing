@@ -122,6 +122,7 @@ func (s *scenario) launchAs(elevated bool) *App {
 		s.t.Fatal(err)
 	}
 	app.PID = pid
+	s.launched = append(s.launched, app)
 	return app
 }
 
@@ -176,8 +177,7 @@ func (a *App) post(path string, query url.Values, body string) (int, error) {
 	return response.StatusCode, nil
 }
 
-// press reports false when the button is disabled, as a click on it would then do nothing.
-func (a *App) press(button string) bool {
+func (a *App) press(button string) (enabled bool) {
 	a.s.t.Helper()
 	query := url.Values{"text": {button}}
 	if button == "start" || button == "stop" {
@@ -200,8 +200,7 @@ func (a *App) mustPress(button string) {
 	}
 }
 
-// choose reports false when the tray menu's item is greyed out.
-func (a *App) choose(item string) bool {
+func (a *App) choose(item string) (enabled bool) {
 	a.s.t.Helper()
 	status, err := a.post("/tray", url.Values{"label": {item}}, "")
 	if err != nil {

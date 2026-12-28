@@ -1,7 +1,5 @@
-# Shared settings and helpers for the Windows test VMs. Sourced, not executed.
-#
-# A "target" is one Windows flavour: win11-arm64, win10-x64 or win11-x64.
-# Everything large (downloads, disk images) lives under $VM_DIR, outside git.
+# Sourced by the other scripts for the settings and helpers of the Windows test VMs;
+# a "target" is one Windows flavour: win11-arm64, win10-x64 or win11-x64.
 
 VM_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$VM_LIB_DIR/../.." && pwd)"

@@ -30,7 +30,7 @@ var (
 	flagHost  = flag.String("e2e.host", "", "URL of the helper on the VM's host, for UAC key presses and screenshots")
 	flagScale = flag.Float64("e2e.scale", 1, "multiply every timeout by this factor, for slow machines")
 	flagDone  = flag.String("e2e.done", "", "a file that names the tests an earlier part of the run has finished, one a line; they do not run again")
-	flagSpoil = flag.String("e2e.spoil", "", `to try the restart of the machine: "after:<test>" or "before:<test>" counts as a process that cannot be ended`)
+	flagSpoil = flag.String("e2e.spoil", "", `to try the restart of the machine: "after:<test>" or "before:<test>" counts as a process that cannot be ended, "stuck:<test>" as a test that does not end`)
 )
 
 const (
@@ -98,15 +98,16 @@ func skipDone() error {
 		return err
 	}
 	var patterns []string
-	if given := flag.Lookup("test.skip").Value.String(); given != "" {
-		patterns = append(patterns, given)
-	}
 	for _, name := range strings.Fields(string(names)) {
 		elements := strings.Split(name, "/")
 		for i, element := range elements {
 			elements[i] = "^" + regexp.QuoteMeta(element) + "$"
 		}
 		patterns = append(patterns, strings.Join(elements, "/"))
+	}
+	// Go stops at the first pattern that matches a name even in part, so a pattern with a slash in front of these would run every finished test again.
+	if given := flag.Lookup("test.skip").Value.String(); given != "" {
+		patterns = append(patterns, given)
 	}
 	return flag.Set("test.skip", strings.Join(patterns, "|"))
 }

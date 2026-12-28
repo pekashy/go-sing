@@ -25,8 +25,6 @@ func runElevated(exe, args, dir string) error {
 
 const uacPolicyKey = `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`
 
-// setConsentPrompt switches between Windows' default (ask before elevating) and
-// the silent elevation the test VM normally runs with.
 func setConsentPrompt(prompt bool) error {
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, uacPolicyKey, registry.SET_VALUE)
 	if err != nil {
@@ -34,22 +32,10 @@ func setConsentPrompt(prompt bool) error {
 	}
 	defer key.Close()
 
+	// 0 elevates without asking, which is how the test VM normally runs; 5 is Windows' default, a prompt.
 	value := uint32(0)
 	if prompt {
 		value = 5
 	}
 	return key.SetDWordValue("ConsentPromptBehaviorAdmin", value)
-}
-
-func consentPromptEnabled() (bool, error) {
-	key, err := registry.OpenKey(registry.LOCAL_MACHINE, uacPolicyKey, registry.QUERY_VALUE)
-	if err != nil {
-		return false, fmt.Errorf("open UAC policy: %w", err)
-	}
-	defer key.Close()
-	value, _, err := key.GetIntegerValue("ConsentPromptBehaviorAdmin")
-	if err != nil {
-		return false, err
-	}
-	return value != 0, nil
 }

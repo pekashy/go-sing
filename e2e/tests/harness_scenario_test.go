@@ -3,12 +3,14 @@
 package e2e
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime/pprof"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -36,6 +38,7 @@ type scenario struct {
 	content     *ContentServer
 	deliveryURL string
 	app         *App
+	launched    []*App
 }
 
 var unsafeInName = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
@@ -103,6 +106,9 @@ func newScenarioIn(t *testing.T, elevated bool, kind dirKind) *scenario {
 			os.RemoveAll(s.home)
 		}
 	})
+	if pretended("stuck", t) {
+		select {}
+	}
 	return s
 }
 
@@ -131,8 +137,7 @@ func placeFile(source, target string) error {
 	return err
 }
 
-// leftovers ends what a test may have left running, and names what cannot be ended.
-func leftovers(t *testing.T, moment string) string {
+func leftovers(t *testing.T, moment string) (cannotBeEnded string) {
 	t.Helper()
 	deadline := time.Now().Add(scaled(20 * time.Second))
 	for {
@@ -153,7 +158,10 @@ func leftovers(t *testing.T, moment string) string {
 			}
 		}
 		if len(remaining) == 0 {
-			return pretendSpoiled(moment, t)
+			if pretended(moment, t) {
+				return "a process that -e2e.spoil made up"
+			}
+			return ""
 		}
 		if time.Now().After(deadline) {
 			return strings.Join(remaining, ", ")
@@ -179,39 +187,56 @@ const (
 
 // endRunIfStuck keeps one test that never returns from holding up the run for hours.
 func (s *scenario) endRunIfStuck() {
-	stuck := time.AfterFunc(scaled(testLimit), func() {
-		fmt.Printf("--- FAIL: %s (%.2fs)\n", s.t.Name(), time.Since(s.started).Seconds())
-		fmt.Printf("FAIL: %s did not end within %v, so the run stops here; the stacks of all goroutines follow\n", s.t.Name(), scaled(testLimit))
+	limit := scaled(testLimit)
+	if pretended("stuck", s.t) {
+		limit = 15 * time.Second
+	}
+	var ended atomic.Bool
+	stuck := time.AfterFunc(limit, func() {
+		host.screenshot(s.name + "__stuck")
+		// What a test prints when it ends by itself during the screenshot would land among the lines below and spoil its result and the next test's.
+		if ended.Load() {
+			return
+		}
+		printResult(fmt.Sprintf("--- FAIL: %s (%.2fs)", s.t.Name(), time.Since(s.started).Seconds()))
+		fmt.Printf("FAIL: %s did not end within %v, so the run stops here; the stacks of all goroutines follow\n", s.t.Name(), limit)
 		pprof.Lookup("goroutine").WriteTo(os.Stdout, 2)
 		// Without the closing line that a finished run prints, test2json drops the failure above.
-		fmt.Println("FAIL")
-		host.screenshot(s.name + "__stuck")
+		printResult("FAIL")
 		recordExit(exitStuck)
 		os.Exit(exitStuck)
 	})
-	s.t.Cleanup(func() { stuck.Stop() })
+	s.t.Cleanup(func() {
+		ended.Store(true)
+		stuck.Stop()
+	})
 }
 
 // endRunOnSpoiledMachine keeps a process that cannot be ended from failing every test that follows.
 func (s *scenario) endRunOnSpoiledMachine(left string, byThisTest bool) {
+	host.screenshot(s.name + "__spoiled")
 	if byThisTest {
 		fmt.Printf("    %s cannot be ended after %s, so the run stops here\n", left, s.t.Name())
-		fmt.Printf("--- FAIL: %s (%.2fs)\n", s.t.Name(), time.Since(s.started).Seconds())
+		printResult(fmt.Sprintf("--- FAIL: %s (%.2fs)", s.t.Name(), time.Since(s.started).Seconds()))
 	} else {
 		fmt.Printf("    an earlier test left %s, which cannot be ended, so the run stops before %s\n", left, s.t.Name())
 	}
-	fmt.Println("FAIL")
-	host.screenshot(s.name + "__spoiled")
+	printResult("FAIL")
 	recordExit(exitSpoiled)
 	os.Exit(exitSpoiled)
 }
 
-func pretendSpoiled(moment string, t *testing.T) string {
-	// Only the first part of a run pretends, or the run would never get past the test.
-	if *flagDone == "" && *flagSpoil == moment+":"+t.Name() {
-		return "a process that -e2e.spoil made up"
+// In the test2json mode that run.sh asks for, a result line counts only with this byte in front.
+func printResult(line string) {
+	if flag.Lookup("test.v").Value.String() == "test2json" {
+		line = "\x16" + line
 	}
-	return ""
+	fmt.Println(line)
+}
+
+// Only the first part of a run pretends, or the run would never get past the test.
+func pretended(moment string, t *testing.T) bool {
+	return *flagDone == "" && *flagSpoil == moment+":"+t.Name()
 }
 
 func (s *scenario) reportFailure() {
@@ -227,6 +252,11 @@ func (s *scenario) reportFailure() {
 			t.Logf("go-sing crashed:\n%s", indent(crash))
 		} else if stderr := strings.TrimSpace(withoutThreadReports(s.app.Stderr())); stderr != "" {
 			t.Logf("go-sing's standard error (wrong-thread reports left out):\n%s", indent(lastLines(stderr, 30)))
+		}
+	}
+	for _, app := range s.launched {
+		if crash := app.crash(); app != s.app && crash != "" {
+			t.Logf("another go-sing of this test (pid %d) crashed:\n%s", app.PID, indent(crash))
 		}
 	}
 	if log, err := os.ReadFile(filepath.Join(s.dataDir, "logs", "sing-box.log")); err == nil && len(log) > 0 {

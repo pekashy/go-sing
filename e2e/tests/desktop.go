@@ -71,7 +71,7 @@ func closeWindow(handle uintptr) error {
 	return nil
 }
 
-// minimizeWindow does what a click on the window's minimise button does.
+// The window's own minimise button sends this message, which ShowWindow would bypass.
 func minimizeWindow(handle uintptr) error {
 	if ret, _, err := procPostMessageW.Call(handle, wmSysCommand, scMinimize, 0); ret == 0 {
 		return fmt.Errorf("PostMessage(WM_SYSCOMMAND): %w", err)
@@ -147,7 +147,7 @@ type toolbarButton struct {
 	String  uintptr
 }
 
-// trayIconOwners reads the two toolbars in which Windows 10 keeps the notification area's icons, the hidden ones too; readable is false where there are no such toolbars.
+// Windows 10 keeps the notification area's icons, the hidden ones too, in two toolbars; Windows 11 has none that another program can read.
 func trayIconOwners() (owners []uintptr, readable bool, err error) {
 	shown := findWindow(findWindow(findWindow(findWindow(0, "Shell_TrayWnd"), "TrayNotifyWnd"), "SysPager"), "ToolbarWindow32")
 	if shown == 0 {

@@ -1,6 +1,6 @@
-# Starts the test program on the VM's desktop. A program started over SSH runs in a
-# session with no desktop, where go-sing's window cannot exist; a scheduled task of
-# the logged-on user runs on the desktop, and "Limited" gives it a user's rights.
+# A program started over SSH runs in a session with no desktop, where go-sing's window
+# cannot exist, so the test program is started as a scheduled task of the logged-on
+# user, which runs on the desktop, and "Limited" gives it a user's rights.
 $ErrorActionPreference = 'Stop'
 
 while (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Sleep -Seconds 1 }
