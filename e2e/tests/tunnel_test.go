@@ -128,11 +128,19 @@ func TestTunnelSurvivesManyConnections(t *testing.T) {
 		// If go-sing reads sing-box's log lines too slowly, sing-box blocks on writing them and stops carrying traffic.
 		const requests = 250
 		limit := scaled(120 * time.Second)
+		reachedBefore := ts.tunnel.ConnectCount(tunnelWeb)
 		started := time.Now()
 		for i := 1; i <= requests; i++ {
 			body, err := fetch("http://"+tunnelWeb+"/", scaled(15*time.Second))
 			if err != nil || !strings.HasPrefix(body, ts.tunnel.Greeting) {
-				t.Fatalf("request %d of %d through the VPN failed after %v: %q, %v", i, requests, time.Since(started).Round(time.Second), body, err)
+				took := time.Since(started).Round(time.Second)
+				reached := ts.tunnel.ConnectCount(tunnelWeb) - reachedBefore
+				next := "went through"
+				if _, err := fetch("http://"+tunnelWeb+"/", scaled(5*time.Second)); err != nil {
+					next = "failed too: " + err.Error()
+				}
+				t.Fatalf("request %d of %d through the VPN failed after %v: %q, %v; %d requests reached the far side, and one more request %s",
+					i, requests, took, body, err, reached, next)
 			}
 			if time.Since(started) > limit {
 				t.Fatalf("the VPN slowed to a crawl: %d of %d requests took %v", i, requests, time.Since(started).Round(time.Second))
