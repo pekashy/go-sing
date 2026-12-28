@@ -153,6 +153,18 @@ the endpoint stands for something a user can do.
   them only by travelling through sing-box, which is how the tests know that the
   VPN carries traffic.
 
+  Each of these requests has a connection of its own, and the test program closes
+  it before the web site does (`fetchFrom`). The order matters. sing-box's network
+  stack (`stack: gvisor`) keeps a connection that it was the first to close for
+  one more minute, and in that minute it drops a new connection from the same
+  port to the same address without an answer, so the request fails after the 21
+  seconds that Windows waits. Windows gives a port out again at once when the
+  other side was the first to close, and although it takes port numbers in turn,
+  its numbering jumps several times in the first seconds after the tunnel's
+  device has appeared, so that a little later it walks through ports that it used
+  a moment ago. A port whose connection the program closed first is one that
+  Windows itself keeps back for two minutes.
+
 ## Options
 
 | Variable | Effect |
@@ -187,10 +199,6 @@ result yet, so such a test costs only itself. The log and the summary then cover
 every part of the run, the summary says under `FRESH MACHINE` why each one was
 needed (`restarts.txt` in the results keeps that), and the run fails whatever its
 last part says.
-
-A test that passes can still have something to report, such as a connection
-that was lost once and worked at the next try: it writes a line that starts with
-`NOTE:`, and the summary repeats these lines under `NOTE`.
 
 `run.sh` gives up, and the tests after the stop do not run, when a fresh machine
 adds no result, when five fresh machines were not enough, and with

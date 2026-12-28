@@ -29,14 +29,16 @@ func fetch(address string, timeout time.Duration) (string, error) {
 	return body, err
 }
 
-// fetchFrom also gives the local address of the request's connection; none means that no connection was made.
 func fetchFrom(address string, timeout time.Duration) (body, local string, err error) {
 	request, err := http.NewRequest(http.MethodGet, address, nil)
 	if err != nil {
 		return "", "", err
 	}
 	trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { local = info.Conn.LocalAddr().String() }}
-	client := &http.Client{Timeout: timeout, Transport: &http.Transport{DisableKeepAlives: true}}
+	transport := &http.Transport{}
+	// For a minute after sing-box was the first to close a connection, it drops a new one from the same port, so this side closes first, and Windows then keeps the port back.
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Timeout: timeout, Transport: transport}
 	response, err := client.Do(request.WithContext(httptrace.WithClientTrace(request.Context(), trace)))
 	if err != nil {
 		return "", local, err
@@ -86,50 +88,48 @@ func (ts *tunnelScenario) waitTrafficFlows() {
 	})
 }
 
-var singBoxLogLine = regexp.MustCompile(`(\w+) \[(\d+) ([^\]]*)\] (.*)$`)
+var singBoxLogLine = regexp.MustCompile(`(\d\d:\d\d:\d\d) (\w+) \[(\d+) ([^\]]*)\] (.*)$`)
 
-// storyOf gives what sing-box's log has of the connection that came from that address.
 func (ts *tunnelScenario) storyOf(local string) []string {
 	log, _ := os.ReadFile(filepath.Join(ts.dataDir, "logs", "sing-box.log"))
 	lines := strings.Split(strings.ReplaceAll(string(log), "\r", ""), "\n")
 	number := ""
 	for _, line := range lines {
-		if parts := singBoxLogLine.FindStringSubmatch(line); parts != nil && strings.HasSuffix(parts[4], " from "+local) {
-			number = parts[2]
+		if parts := singBoxLogLine.FindStringSubmatch(line); parts != nil && strings.HasSuffix(parts[5], " from "+local) {
+			number = parts[3]
 		}
 	}
 	var story []string
 	for _, line := range lines {
 		// sing-box starts every line about a connection with the connection's number and age.
-		if parts := singBoxLogLine.FindStringSubmatch(line); parts != nil && parts[2] == number && len(story) < 6 {
-			story = append(story, fmt.Sprintf("%s at %s: %.160s", parts[1], parts[3], parts[4]))
+		if parts := singBoxLogLine.FindStringSubmatch(line); parts != nil && parts[3] == number && len(story) < 6 {
+			story = append(story, fmt.Sprintf("%s %s after %s: %.160s", parts[1], parts[2], parts[4], parts[5]))
 		}
 	}
 	return story
 }
 
-// wayOf says how far a failed request got; local is where its connection came from, and before where the last good one did.
-func (ts *tunnelScenario) wayOf(local, before string) string {
+func (ts *tunnelScenario) wayOf(lost, lastGood string) string {
 	said := func(story []string) string {
 		if len(story) == 0 {
-			return "nothing"
+			return " nothing"
 		}
-		return strings.Join(story, " | ")
+		return "\n" + strings.Join(story, "\n")
 	}
-	if local != "" {
-		return "its connection from " + local + " was made, and of it sing-box's log has: " + said(ts.storyOf(local))
+	if lost != "" {
+		return "its connection from " + lost + " was made, and of it sing-box's log has:" + said(ts.storyOf(lost))
 	}
-	host, port, err := net.SplitHostPort(before)
+	host, port, err := net.SplitHostPort(lastGood)
 	if err != nil {
 		return "its connection was never made"
 	}
-	// Windows gives new connections port numbers in turn, so the lost one's port is among those after the last good one's.
+	// Windows gives new connections port numbers in turn, and a port that sing-box has not let go of is where a connection is lost.
 	from, _ := strconv.Atoi(port)
 	var story []string
 	for next := from + 1; next <= from+6; next++ {
 		story = append(story, ts.storyOf(net.JoinHostPort(host, strconv.Itoa(next)))...)
 	}
-	return "its connection was never made; of the six ports after " + before + ", where the request before it came from, sing-box's log has: " + said(story)
+	return "its connection was never made; of connections from the six ports after " + lastGood + ", where the request before it came from, sing-box's log has:" + said(story)
 }
 
 func (ts *tunnelScenario) waitTunnelGone() {
@@ -198,28 +198,20 @@ func TestTunnelSurvivesManyConnections(t *testing.T) {
 		limit := scaled(120 * time.Second)
 		reachedBefore := ts.tunnel.ConnectCount(tunnelWeb)
 		started := time.Now()
-		lost, before := 0, ""
+		lastGood := ""
 		for i := 1; i <= requests; i++ {
+			began := time.Now()
 			body, local, err := fetchFrom("http://"+tunnelWeb+"/", scaled(15*time.Second))
 			if err != nil || !strings.HasPrefix(body, ts.tunnel.Greeting) {
 				var cause *url.Error
 				if errors.As(err, &cause) {
 					err = cause.Err
 				}
-				what := fmt.Sprintf("request %d of %d through the VPN failed after %v: %q, %v; %d requests reached the far side",
-					i, requests, time.Since(started).Round(time.Second), body, err, ts.tunnel.ConnectCount(tunnelWeb)-reachedBefore)
-				way := ts.wayOf(local, before)
-				// Windows 10 now and then loses one connection right after the tunnel has come up; a tunnel that has stopped loses the next one too.
-				if _, err := fetch("http://"+tunnelWeb+"/", scaled(5*time.Second)); err != nil {
-					t.Fatalf("%s, and one more request failed too: %v; %s", what, err, way)
-				}
-				if lost++; lost > 2 {
-					t.Fatalf("%s; it is the third request that was lost, although one more went through each time; %s", what, way)
-				}
-				ts.note("%s, and one more request went through; %s", what, way)
-			} else {
-				before = local
+				t.Fatalf("request %d of %d through the VPN, begun at %s, failed after %v: %q, %v; %d requests reached the far side; %s",
+					i, requests, began.Format("15:04:05"), time.Since(began).Round(time.Millisecond), body, err,
+					ts.tunnel.ConnectCount(tunnelWeb)-reachedBefore, ts.wayOf(local, lastGood))
 			}
+			lastGood = local
 			if time.Since(started) > limit {
 				t.Fatalf("the VPN slowed to a crawl: %d of %d requests took %v", i, requests, time.Since(started).Round(time.Second))
 			}

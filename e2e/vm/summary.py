@@ -8,8 +8,7 @@ usage: summary.py <test.json>
 
 A run that went on in a fresh machine has the output of every part in the file; a
 test's last result counts. Beside the file, restarts.txt says why each fresh
-machine was needed, and stopped.txt why the rest of the tests did not run. A test
-that passed may still have reported something, in a line that starts with NOTE.
+machine was needed, and stopped.txt why the rest of the tests did not run.
 """
 import json
 import os
@@ -37,23 +36,11 @@ def leaves_of(results):
             if not any(other.startswith(name + "/") for other in results)}
 
 
-def notes_in(path):
-    for event in events_in(path):
-        note = re.match(r"\s+\S+\.go:\d+: NOTE: (.*)", event.get("Output", "")) if event.get("Action") == "output" else None
-        if note:
-            yield event["Test"], note.group(1).rstrip()
-
-
-def summarise(results, restarts, stopped, notes=()):
+def summarise(results, restarts, stopped):
     leaves = leaves_of(results)
     for action in ("fail", "skip"):
         for name in sorted(n for n, a in leaves.items() if a == action):
             print(f"{action.upper():5} {name}")
-    # A failed test's report has its notes already.
-    notes = [(name, note) for name, note in notes if leaves.get(name) == "pass"]
-    for name, note in notes:
-        # Together the notes stay short enough for the counts below them to fit into an annotation.
-        print(f"NOTE  {name}: {note[:max(300, 2400 // len(notes))]}")
     for reason in restarts:
         print(f"FRESH MACHINE  {reason}")
     for reason in stopped:
@@ -134,8 +121,7 @@ if __name__ == "__main__":
     elif len(sys.argv) in (4, 5) and sys.argv[1] == "--failure" and sys.argv[2].isdigit() and int(sys.argv[2]) > 0:
         sys.exit(failure(sys.argv[3], int(sys.argv[2]), int(sys.argv[4]) if len(sys.argv) == 5 else None))
     elif len(sys.argv) == 2:
-        summarise(results_in(sys.argv[1]), notes_beside(sys.argv[1], "restarts.txt"), notes_beside(sys.argv[1], "stopped.txt"),
-                  notes_in(sys.argv[1]))
+        summarise(results_in(sys.argv[1]), notes_beside(sys.argv[1], "restarts.txt"), notes_beside(sys.argv[1], "stopped.txt"))
     else:
         print(__doc__, file=sys.stderr)
         sys.exit(2)
