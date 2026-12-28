@@ -338,6 +338,12 @@ func withoutThreadReports(stderr string) string {
 	return strings.Join(kept, "\n")
 }
 
+// note is for what a test that passes should still report; the summary of a run repeats these lines.
+func (s *scenario) note(format string, args ...any) {
+	s.t.Helper()
+	s.t.Logf("NOTE: "+format, args...)
+}
+
 func (s *scenario) eventually(what string, timeout time.Duration, check func() (bool, string)) {
 	s.t.Helper()
 	if detail, ok := s.wait(timeout, check); !ok {

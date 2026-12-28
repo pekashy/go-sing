@@ -185,6 +185,10 @@ every part of the run, the summary says under `FRESH MACHINE` why each one was
 needed (`restarts.txt` in the results keeps that), and the run fails whatever its
 last part says.
 
+A test that passes can still have something to report, such as a connection
+that was lost once and worked at the next try: it writes a line that starts with
+`NOTE:`, and the summary repeats these lines under `NOTE`.
+
 `run.sh` gives up, and the tests after the stop do not run, when a fresh machine
 adds no result, when five fresh machines were not enough, and with
 `GOSING_VM_REUSE`, where the machine is not `run.sh`'s to restart. The summary
