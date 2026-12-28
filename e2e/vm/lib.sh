@@ -1,8 +1,9 @@
 # Sourced by the other scripts for the settings and helpers of the Windows test VMs;
 # a "target" is one Windows flavour: win11-arm64, win10-x64 or win11-x64.
 
-VM_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_DIR="$(cd "$VM_LIB_DIR/../.." && pwd)"
+# With a CDPATH in the environment, cd may print where it went.
+VM_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
+REPO_DIR="$(cd "$VM_LIB_DIR/../.." >/dev/null && pwd)"
 VM_DIR="${GOSING_VM_DIR:-$REPO_DIR/.vm}"
 
 VM_USER=gosing
@@ -352,7 +353,7 @@ vm_last_words() {
 vm_diagnose() { # vm_diagnose <file.png>
     mkdir -p "$(dirname "$1")"
     # QEMU writes the picture, and a path that is not absolute would start at the folder that QEMU was started in.
-    local qemu banner picture; picture="$(cd "$(dirname "$1")" && pwd)/${1##*/}"
+    local qemu banner picture; picture="$(cd "$(dirname "$1")" >/dev/null && pwd)/${1##*/}"
     qemu="$("qemu-system-$QEMU_ARCH" --version)"
     log "this host: $(host_cpu_model), $(uname -sr), ${qemu%%$'\n'*}, $(df -h "$VM_DIR" | awk 'NR == 2 { print $4 }') free for the VM's files"
     log "QEMU says of the machine: $(vm_qmp status 2>&1 | tail -n 1 || true)"

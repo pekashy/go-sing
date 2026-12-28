@@ -82,24 +82,33 @@ fi
 
 agent_pid=""
 tail_pid=""
+# A background process that has ended by itself has left its number to whatever process got it next.
+still_ours() { # still_ours <pid>
+    [ -n "$1" ] || return 1
+    case $'\n'"$(jobs -pr)"$'\n' in
+        *$'\n'"$1"$'\n'*) return 0 ;;
+    esac
+    return 1
+}
 stop_follower() {
-    # A follower that has ended by itself has left its number to whatever process got it next.
-    if [ -n "$tail_pid" ] && jobs -pr | grep -qx "$tail_pid"; then
+    if still_ours "$tail_pid"; then
         kill_tree "$tail_pid"
     fi
     tail_pid=""
 }
 cleanup() {
     stop_follower
-    if [ -n "$agent_pid" ]; then
+    if still_ours "$agent_pid"; then
         kill "$agent_pid" 2>/dev/null || true
         # It closes a film that is still rolling, for which the VM has to be there.
         local i=0
-        while kill -0 "$agent_pid" 2>/dev/null && [ "$i" -lt 100 ]; do
+        while still_ours "$agent_pid" && [ "$i" -lt 100 ]; do
             i=$((i + 1))
             sleep 0.1
         done
-        kill -9 "$agent_pid" 2>/dev/null || true
+        if still_ours "$agent_pid"; then
+            kill -9 "$agent_pid" 2>/dev/null || true
+        fi
     fi
     if [ -z "${GOSING_VM_REUSE:-}" ]; then
         "$VM_LIB_DIR/vm.sh" "$TARGET" down || true
