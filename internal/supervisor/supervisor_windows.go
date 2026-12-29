@@ -124,12 +124,24 @@ func supervise(app *link) int {
 	}
 	defer logs.Close()
 
+	configPath := filepath.Join(dataDir, config.SingBoxConfigFile)
+	var devices []string
+	if data, err := os.ReadFile(configPath); err == nil {
+		devices = config.TunDevices(data)
+	}
+	if !waitForDevices(devices, stop, func(text string) {
+		logs.WriteLine(text)
+		app.send(MsgLog, text)
+	}) {
+		return 0
+	}
+
 	select {
 	case <-stop:
 		return 0
 	default:
 	}
-	sing, err := startSingBox(singBox, filepath.Join(dataDir, config.SingBoxConfigFile), appDir)
+	sing, err := startSingBox(singBox, configPath, appDir)
 	if err != nil {
 		app.send(MsgError, err.Error())
 		return 1

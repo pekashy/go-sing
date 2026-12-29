@@ -517,3 +517,41 @@ func TestSupervisorTalksOnlyToThisMachine(t *testing.T) {
 		t.Errorf("a name was accepted in place of an address")
 	}
 }
+
+// A network device that stays plays the one that a sing-box ended by force leaves behind for a while.
+func TestLeftoverDeviceHoldsTheStartBack(t *testing.T) {
+	interfaces, err := net.Interfaces()
+	if err != nil || len(interfaces) == 0 {
+		t.Skipf("no network device to play the leftover one: %v", err)
+	}
+	device := interfaces[0].Name
+	s := newStage(t, act{Behaviour: "obedient"})
+	// The stand-in sing-box reads its act from the config, and the supervisor reads the TUN devices.
+	data, _ := json.Marshal(map[string]any{
+		"behaviour": "obedient",
+		"inbounds":  []map[string]string{{"type": "tun", "interface_name": device}},
+	})
+	if err := os.WriteFile(s.configPath(), data, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	session := s.launch()
+	awaitLine(t, session, "network device "+device+" of an earlier sing-box is still there")
+	session.Stop()
+	timeout := time.After(patience)
+	for {
+		select {
+		case event, open := <-session.Events():
+			switch {
+			case !open:
+				return
+			case event.Kind == MsgStarted:
+				t.Fatalf("sing-box was started while the device %s was still there", device)
+			case event.Kind == MsgError:
+				t.Fatalf("the supervisor reported an error: %s", event.Text)
+			}
+		case <-timeout:
+			t.Fatalf("the supervisor did not end within %v of the Stop", patience)
+		}
+	}
+}
