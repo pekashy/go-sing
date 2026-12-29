@@ -2,6 +2,7 @@ package main
 
 import (
 	_ "embed"
+	"fmt"
 	"go-sing/config"
 	"go-sing/internal/singleinstance"
 	"go-sing/internal/supervisor"
@@ -17,7 +18,7 @@ import (
 var icon []byte
 
 const olderRuns = "An older go-sing is still running, and the two cannot run at the same time.\n\n" +
-	"Quit the older go-sing from its icon in the notification area: right-click the icon and choose Quit. " +
+	"It runs from %s. Quit it from its icon in the notification area: right-click the icon and choose Quit. " +
 	"Then start go-sing again."
 
 func main() {
@@ -25,9 +26,10 @@ func main() {
 		os.Exit(supervisor.Main(os.Args[2:]))
 	}
 
-	if singleinstance.OlderRunning() {
-		log.Println(olderRuns)
-		singleinstance.Tell(olderRuns)
+	if program, running := singleinstance.OlderRunning(); running {
+		text := fmt.Sprintf(olderRuns, program)
+		log.Println(text)
+		singleinstance.Tell(text)
 		os.Exit(1)
 	}
 

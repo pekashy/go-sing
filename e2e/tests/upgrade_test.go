@@ -433,8 +433,13 @@ func (u *upgrade) besideOlder() {
 		return false, "it shows no such box"
 	})
 	u.picture()
-	if said, _ := os.ReadFile(stderr); !strings.Contains(string(said), "An older go-sing is still running") {
+	said, _ := os.ReadFile(stderr)
+	if !strings.Contains(string(said), "An older go-sing is still running") {
 		u.t.Errorf("go-sing's standard error does not say why it does not run: %q", said)
+	}
+	// It must have found go-sing 1.1 itself, not merely something on 1.1's port.
+	if older := filepath.Join(u.dir, goSingExe); !strings.Contains(strings.ToLower(string(said)), strings.ToLower(older)) {
+		u.t.Errorf("go-sing's standard error does not name the older go-sing %s: %q", older, said)
 	}
 	if running := u.singBoxes(); len(running) > 0 {
 		u.t.Errorf("a sing-box runs although go-sing should not have started: %+v", running)
