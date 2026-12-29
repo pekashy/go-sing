@@ -110,7 +110,8 @@ func (ts *tunnelScenario) startBy(press func()) {
 	for try := 1; ; try++ {
 		failures := ts.deviceFailures()
 		press()
-		state := ts.app.waitForState("the window should show the VPN as running", 20*time.Second, func(state State) (bool, string) {
+		// go-sing starts sing-box again for up to 90 seconds while Windows refuses it a network device.
+		state := ts.app.waitForState("the window should show the VPN as running", 150*time.Second, func(state State) (bool, string) {
 			start, stop := state.Button("start"), state.Button("stop")
 			running := start.Text == "Start" && !start.Enabled && stop.Enabled
 			gaveUp := start.Enabled && !stop.Enabled && strings.Count(state.Logs, deviceNotReady) > failures &&

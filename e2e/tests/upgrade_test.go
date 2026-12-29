@@ -275,7 +275,7 @@ func (u *upgrade) startAfterUpgrade() {
 			if start.Text != "Start" || start.Enabled || !stop.Enabled {
 				return false, fmt.Sprintf("Start reads %q and enabled=%v, Stop enabled=%v", start.Text, start.Enabled, stop.Enabled)
 			}
-			// go-sing shows sing-box as running when it has not said within 15 seconds that it started, so only traffic tells.
+			// go-sing shows sing-box as running when it has not said within 20 seconds that it started, so only traffic tells.
 			body, err := fetch("http://"+tunnelWeb+"/", scaled(5*time.Second))
 			if err != nil {
 				return false, "the window shows the VPN as running, but a request through it failed: " + err.Error()
