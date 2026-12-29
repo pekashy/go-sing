@@ -28,6 +28,8 @@ MESA_VERSION=26.3.3
 MESA_SHA256=13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c
 SINGBOX_VERSION=1.12.0-rc.4
 SINGBOX_SHA256=db397551845fdaf901e10dbcc25a5fabebd2a22a0f7fb49db0e6c9d96cd4a51f
+# go-sing 1.1 as released, which the upgrade test runs before it puts the go-sing under test in its place.
+RELEASE11_SHA256=d1c14cbe8d5244b63886a4aba1e5d50d4f3c705d7649128159aca1bd6387d992
 
 results="${GOSING_E2E_RESULTS:-$VM_DIR/results/$VM_NAME/$(date +%Y%m%d-%H%M%S)}"
 stage="$VM_DIR/stage/$VM_NAME"
@@ -72,6 +74,11 @@ if [ ! -f "$singbox" ]; then
     sha_check 256 "$SINGBOX_SHA256" "$singbox"
 fi
 cp "$singbox" "$stage/"
+
+release11="$DL_DIR/go-sing-1.1.exe"
+fetch "https://github.com/pekashy/go-sing/releases/download/v1.1/go-sing.exe" "$release11"
+sha_check 256 "$RELEASE11_SHA256" "$release11"
+cp "$release11" "$stage/go-sing-1.1.exe"
 
 # --- the VM -----------------------------------------------------------------------------
 if [ -n "${GOSING_VM_REUSE:-}" ] && vm_running; then

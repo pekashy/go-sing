@@ -107,9 +107,9 @@ What the two scripts set up:
 ## How a run works
 
 1. `run.sh` cross-compiles `go-sing.exe`, the stand-in sing-box (`fakebox`) and
-   the test program, and downloads two things go-sing needs in the VM: the real
-   sing-box, and Mesa's software OpenGL, because the VM has no graphics card for
-   go-sing's window.
+   the test program, and downloads what else the VM needs: the real sing-box;
+   Mesa's software OpenGL, because the VM has no graphics card for go-sing's
+   window; and go-sing 1.1 as released, for the upgrade tests.
 2. It copies them to `C:\e2e\bin` and starts the test program as a scheduled task
    of the logged-on user. A program started over SSH runs in a session without a
    desktop, where go-sing's window cannot exist. Over one SSH connection
@@ -178,6 +178,19 @@ the endpoint stands for something a user can do.
   with `tunnelScenario.start`, which presses Start up to twice more when
   sing-box ended with that message and go-sing reported it, and notes each
   such try.
+
+### go-sing 1.1
+
+`upgrade_test.go` puts the go-sing under test in the place of go-sing 1.1, as a
+user who downloads the new version does. It runs the released `go-sing.exe` of
+1.1 with the address of the test's server written over its built-in delivery URL;
+the two are of the same length, so nothing else in the program changes. 1.1
+downloads sing-box and saves the subscription's config by itself. For its Start
+and Stop buttons the test does what they do: an elevated `cmd.exe` that runs
+sing-box and writes its output into `logs\sing-box.log`, and an elevated
+`taskkill /F`. So a user can come to the new go-sing with a sing-box that 1.1
+ended by force a moment ago, or with one that still runs from go-sing's folder,
+because 1.1's Quit in the tray menu leaves it running.
 
 ## Options
 
