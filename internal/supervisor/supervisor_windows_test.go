@@ -571,15 +571,14 @@ func TestSingBoxOfAnotherGoSingIsEnded(t *testing.T) {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			t.Fatal(err)
 		}
+		// A copy, not a link: a link would be the same file as this go-sing's own sing-box.exe.
+		program, err := os.ReadFile(self)
+		if err != nil {
+			t.Fatal(err)
+		}
 		exe := filepath.Join(dir, config.SingBoxExeName)
-		if os.Link(self, exe) != nil {
-			data, err := os.ReadFile(self)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(exe, data, 0755); err != nil {
-				t.Fatal(err)
-			}
+		if err := os.WriteFile(exe, program, 0755); err != nil {
+			t.Fatal(err)
 		}
 		configPath := filepath.Join(dir, config.SingBoxConfigFile)
 		data, _ := json.Marshal(act{Behaviour: "stubborn"})

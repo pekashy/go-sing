@@ -123,7 +123,8 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	r := &rig{t: t, log: &recorder{}, session: newFakeSession(), arrive: make(chan struct{})}
 	close(r.arrive)
-	r.controller = NewController(r.log, config.NewFetcherIn(filepath.Join(t.TempDir(), config.GoSingDataDir)))
+	// Not go-sing's own folder name: the supervisor's tests, which can run at the same time, end every sing-box in a folder of that name.
+	r.controller = NewController(r.log, config.NewFetcherIn(filepath.Join(t.TempDir(), "data")))
 	t.Cleanup(func() {
 		// Nothing of this test may still be at work when its folder is removed.
 		r.controller.cancel()
