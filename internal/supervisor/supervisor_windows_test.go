@@ -599,6 +599,13 @@ func TestSingBoxOfAnotherGoSingIsEnded(t *testing.T) {
 	elsewhere := t.TempDir()
 	goSings := startSingBoxIn(filepath.Join(elsewhere, "old go-sing", config.GoSingDataDir))
 	unrelated := startSingBoxIn(filepath.Join(elsewhere, "tools"))
+	outside, err := os.MkdirTemp("", "go-sing-of-this-machine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(outside) })
+	// Stands for the VPN of the machine that the tests run on.
+	machines := startSingBoxIn(filepath.Join(outside, config.GoSingDataDir))
 
 	listed := map[int]bool{}
 	for _, running := range GoSingSingBoxes(s.singBox()) {
@@ -618,6 +625,9 @@ func TestSingBoxOfAnotherGoSingIsEnded(t *testing.T) {
 	}
 	if !alive(unrelated.Process.Pid) {
 		t.Errorf("a sing-box in no go-sing's folder was ended")
+	}
+	if !alive(machines.Process.Pid) {
+		t.Errorf("the test ended a go-sing's sing-box outside its own folders")
 	}
 	session.Stop()
 	await(t, session, MsgExited)
