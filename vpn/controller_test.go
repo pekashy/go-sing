@@ -384,6 +384,28 @@ func TestQuietSingBoxCountsAsRunningAfterAWhile(t *testing.T) {
 	}
 }
 
+func TestSingBoxThatIsStartedAgainIsStartingAgain(t *testing.T) {
+	defer func(grace time.Duration) { readyGrace = grace }(readyGrace)
+	readyGrace = 50 * time.Millisecond
+
+	r := newRig(t)
+	r.start()
+	r.session.send(supervisor.MsgStarted, "4242")
+	r.waitFor(Running)
+	r.session.send(supervisor.MsgLog, "FATAL[0015] start service: start inbound/tun[tun-in]: configure tun interface: Cannot create a file when that file already exists.")
+	r.session.send(supervisor.MsgLog, "[sing-box could not make its network device, which Windows may still be taking away from an earlier sing-box; it starts again in 2s]")
+	r.session.send(supervisor.MsgStarted, "4243")
+	r.waitFor(Starting)
+	r.session.send(supervisor.MsgLog, "INFO[0000] sing-box started (0.31s)")
+	r.waitFor(Running)
+	eventually(t, "the log should say that the connection is established", func() bool {
+		return r.log.count("VPN connection established") == 1
+	})
+	if said := r.log.all(); strings.Contains(said, "VPN connection lost") || strings.Contains(said, "Error starting VPN") {
+		t.Errorf("a sing-box that was started again was reported as a failure:\n%s", said)
+	}
+}
+
 func TestShutdownWaitsForSingBoxToEnd(t *testing.T) {
 	r := newRig(t)
 	r.startAndRun()
