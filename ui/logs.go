@@ -7,8 +7,6 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
-
-	"fyne.io/fyne/v2/widget"
 )
 
 const (
@@ -149,7 +147,7 @@ func (a *App) drawLogs() {
 	began := time.Now()
 	// A view that shows its end keeps showing it; one that was scrolled up stays where it is.
 	atEnd := a.logsScroll.Offset.Y+a.logsScroll.Size().Height >= a.logsScroll.Content.MinSize().Height-1
-	setLines(a.logsText, a.logs.take())
+	a.logsText.setLines(a.logs.take())
 	if atEnd {
 		a.logsScroll.ScrollToBottom()
 	}
@@ -160,26 +158,4 @@ func (a *App) handleCopyLogs() {
 	if logs := a.logs.text(); logs != "" {
 		a.window.Clipboard().SetContent(logs)
 	}
-}
-
-// lineStyle is the code block's style made inline, so that every line can be a segment of its own.
-var lineStyle = widget.RichTextStyle{
-	ColorName: widget.RichTextStyleCodeBlock.ColorName,
-	Inline:    true,
-	SizeName:  widget.RichTextStyleCodeBlock.SizeName,
-	TextStyle: widget.RichTextStyleCodeBlock.TextStyle,
-}
-
-// setLines shows lines the way one code block would: with all of them in one
-// block, the toolkit's work grows with the square of their number.
-func setLines(view *widget.RichText, lines []string) {
-	segments := make([]widget.RichTextSegment, len(lines))
-	for i, line := range lines {
-		if i < len(lines)-1 {
-			line += "\n"
-		}
-		segments[i] = &widget.TextSegment{Style: lineStyle, Text: line}
-	}
-	view.Segments = segments
-	view.Refresh()
 }

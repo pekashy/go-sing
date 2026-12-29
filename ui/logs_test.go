@@ -6,11 +6,6 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
-
-	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/test"
-	"fyne.io/fyne/v2/widget"
 )
 
 func TestLogBookKeepsTheNewestLines(t *testing.T) {
@@ -135,49 +130,5 @@ func TestLogBookCutsLongLinesBetweenCharacters(t *testing.T) {
 	line := book.text()
 	if !utf8.ValidString(line) || !strings.HasSuffix(line, "я ...") || len(line) != maxLineLength-1+4 {
 		t.Errorf("a long line became %d bytes, valid=%v, ending %q", len(line), utf8.ValidString(line), line[len(line)-8:])
-	}
-}
-
-// TestLinesLookLikeOneCodeBlock holds setLines to its promise, which rests on how
-// the toolkit lays out text and could change with a new version of it.
-func TestLinesLookLikeOneCodeBlock(t *testing.T) {
-	test.NewApp()
-	lines := []string{
-		"[18:02:00] Starting VPN connection...",
-		"[sing-box LOG] +0000 2026-12-27 15:04:05 INFO [1000001 0ms] inbound/tun[tun-in]: inbound connection from 172.19.0.1:40001",
-		"",
-		"[sing-box LOG] awordthatistoolongforthewidthofthewindowandhastobebrokensomewhereinthemiddle и кириллица",
-		"{",
-		"  \"log\": {\"level\": \"info\"}",
-		"}",
-	}
-	render := func(fill func(view *widget.RichText)) (*widget.RichText, fyne.Canvas) {
-		view := widget.NewRichText()
-		view.Wrapping = fyne.TextWrapWord
-		window := test.NewWindow(container.NewScroll(view))
-		window.Resize(fyne.NewSize(400, 500))
-		fill(view)
-		return view, window.Canvas()
-	}
-	block, blockCanvas := render(func(view *widget.RichText) {
-		view.Segments = []widget.RichTextSegment{&widget.TextSegment{Style: widget.RichTextStyleCodeBlock, Text: strings.Join(lines, "\n")}}
-		view.Refresh()
-	})
-	lined, linedCanvas := render(func(view *widget.RichText) { setLines(view, lines) })
-
-	if lined.String() != block.String() {
-		t.Errorf("the text reads %q, want %q", lined.String(), block.String())
-	}
-	want, got := blockCanvas.Capture(), linedCanvas.Capture()
-	differing := 0
-	for y := want.Bounds().Min.Y; y < want.Bounds().Max.Y; y++ {
-		for x := want.Bounds().Min.X; x < want.Bounds().Max.X; x++ {
-			if want.At(x, y) != got.At(x, y) {
-				differing++
-			}
-		}
-	}
-	if differing > 0 {
-		t.Errorf("%d pixels differ between the lines and one code block", differing)
 	}
 }

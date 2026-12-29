@@ -26,7 +26,7 @@ func (a *App) showSingBoxConfig() {
 		prettyJSON, _ := json.MarshalIndent(formatted, "", "  ")
 		shown = string(prettyJSON)
 	}
-	setLines(a.configText, strings.Split(shown, "\n"))
+	a.configText.setLines(strings.Split(shown, "\n"))
 }
 
 // watchConfigFile notices a config.json that something other than go-sing has

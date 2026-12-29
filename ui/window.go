@@ -49,13 +49,8 @@ func (a *App) createComponents() {
 	a.stopBtn = widget.NewButton("Stop", a.handleStopVPN)
 	a.stopBtn.Disable()
 
-	a.configText = widget.NewRichText()
-	a.configText.Resize(fyne.NewSize(380, 300))
-	a.configText.Wrapping = fyne.TextWrapWord
-
-	a.logsText = widget.NewRichText()
-	a.logsText.Resize(fyne.NewSize(380, 300))
-	a.logsText.Wrapping = fyne.TextWrapWord
+	a.configText = newLineView()
+	a.logsText = newLineView()
 	a.Log("Application started")
 }
 
@@ -63,7 +58,7 @@ func (a *App) createLayout() *container.Split {
 	urlContainer := container.NewBorder(nil, nil, nil, widget.NewButton("Update Config", a.handleUpdateConfig), a.urlEntry)
 	quitBtn := widget.NewButton("Quit", a.handleQuit)
 	buttonContainer := container.NewHBox(a.startBtn, a.stopBtn)
-	configScroll := container.NewScroll(a.configText)
+	configScroll := a.configText.scroll
 	configScroll.SetMinSize(fyne.NewSize(380, 300))
 
 	configHeader := container.NewBorder(nil, nil, widget.NewLabel("Configuration:"), widget.NewButton("Copy Config", a.handleCopyConfig), nil)
@@ -80,7 +75,7 @@ func (a *App) createLayout() *container.Split {
 
 	leftSide := container.NewBorder(topSection, nil, nil, nil, configScroll)
 
-	a.logsScroll = container.NewScroll(a.logsText)
+	a.logsScroll = a.logsText.scroll
 	a.logsScroll.SetMinSize(fyne.NewSize(380, 300))
 
 	logsHeader := container.NewBorder(nil, nil, widget.NewLabel("Logs:"), widget.NewButton("Copy Logs", a.handleCopyLogs), nil)

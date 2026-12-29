@@ -22,10 +22,10 @@ type App struct {
 	window        fyne.Window
 	icon          fyne.Resource
 	urlEntry      *widget.Entry
-	configText    *widget.RichText
+	configText    *lineView
 	startBtn      *widget.Button
 	stopBtn       *widget.Button
-	logsText      *widget.RichText
+	logsText      *lineView
 	logsScroll    *container.Scroll
 	logs          logBook
 	configBuffer  string
