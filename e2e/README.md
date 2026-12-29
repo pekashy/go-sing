@@ -175,9 +175,9 @@ the endpoint stands for something a user can do.
   just made. On Windows 11 in GitHub Actions it once set the device up too early
   and ended with `configure tun interface: Element not found`; go-sing showed
   the error and was ready for another Start. So the tunnel tests start the VPN
-  with `tunnelScenario.start`, which presses Start again when sing-box ended
-  with that message and go-sing reported it, three times at most, and notes
-  each such try.
+  with `tunnelScenario.start`, which presses Start up to twice more when
+  sing-box ended with that message and go-sing reported it, and notes each
+  such try.
 
 ## Options
 
@@ -231,8 +231,10 @@ as if that test had left such a process, `-e2e.spoil=before:<test>` as if one
 were found when that test starts, and `-e2e.spoil=device:<test>` as if that
 tunnel test had found the network device still there.
 
-`run.sh` ends a run when the VM has stopped, or has not answered for ten minutes.
-Of a VM that does not answer it then writes into the log what QEMU says of the
+`run.sh` ends a run when the VM has stopped, or has not answered for ten minutes,
+thirty when it is emulated; while the tests run, that count starts when SSH
+gives up the connection that follows their log, about two minutes after the VM
+froze. Of a VM that does not answer it then writes into the log what QEMU says of the
 machine, whether its SSH port still answers and what its screen reads, and keeps
 the screen as `screens/vm-does-not-answer.png`; of a VM that has stopped, the end
 of what QEMU wrote.
