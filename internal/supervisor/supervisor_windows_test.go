@@ -1,0 +1,519 @@
+//go:build windows
+
+package supervisor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"go-sing/config"
+	"go-sing/internal/elevation"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/windows"
+)
+
+// The test program plays three parts: the tests, the supervisor, and (under the
+// name sing-box.exe) a sing-box that behaves as its config file says.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == Command {
+		os.Exit(Main(os.Args[2:]))
+	}
+	if exe, err := os.Executable(); err == nil && strings.EqualFold(filepath.Base(exe), config.SingBoxExeName) {
+		os.Exit(actAsSingBox())
+	}
+	os.Exit(m.Run())
+}
+
+type act struct {
+	// Behaviour is "obedient", "stubborn" (ignores the request to shut down),
+	// "failing" (exits at once with ExitCode) or "chatty" (prints Lines lines first).
+	Behaviour string `json:"behaviour"`
+	Lines     int    `json:"lines"`
+	ExitCode  int    `json:"exit_code"`
+}
+
+const (
+	shutDownNote = "shut-down-in-order"
+	chatterNote  = "all-lines-written"
+)
+
+func actAsSingBox() int {
+	configPath := ""
+	for i := 1; i+1 < len(os.Args); i++ {
+		if os.Args[i] == "-c" {
+			configPath = os.Args[i+1]
+		}
+	}
+	var a act
+	data, err := os.ReadFile(configPath)
+	if err != nil || json.Unmarshal(data, &a) != nil {
+		fmt.Fprintln(os.Stderr, "FATAL[0000] cannot read the config at", configPath)
+		return 1
+	}
+	notes := filepath.Dir(configPath)
+
+	interrupts := make(chan os.Signal, 4)
+	signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM)
+
+	switch a.Behaviour {
+	case "failing":
+		fmt.Fprintln(os.Stderr, "FATAL[0000] start service: no luck")
+		return a.ExitCode
+	case "chatty":
+		for i := 1; i <= a.Lines; i++ {
+			fmt.Fprintf(os.Stderr, "chatter %d of %d\n", i, a.Lines)
+		}
+		os.WriteFile(filepath.Join(notes, chatterNote), nil, 0644)
+	}
+	fmt.Fprintln(os.Stderr, "\x1b[36mINFO\x1b[0m[0000] sing-box started (0.00s)")
+
+	for sig := range interrupts {
+		if a.Behaviour == "stubborn" {
+			fmt.Fprintln(os.Stderr, "WARN[0000] ignoring", sig)
+			continue
+		}
+		fmt.Fprintln(os.Stderr, "INFO[0000] sing-box closed")
+		os.WriteFile(filepath.Join(notes, shutDownNote), nil, 0644)
+		return 0
+	}
+	return 0
+}
+
+const patience = 60 * time.Second
+
+type stage struct {
+	t       *testing.T
+	exe     string
+	dataDir string
+}
+
+func newStage(t *testing.T, a act) *stage {
+	t.Helper()
+	if !elevation.IsElevated() && os.Getenv("GOSING_TEST_ELEVATION") == "" {
+		t.Skip("without administrator rights each of these tests makes Windows ask for them; " +
+			"run the tests elevated, or set GOSING_TEST_ELEVATION=1 where the prompt is switched off")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	s := &stage{t: t, exe: filepath.Join(dir, "go-sing.exe"), dataDir: filepath.Join(dir, config.GoSingDataDir)}
+	if err := os.MkdirAll(s.dataDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{s.exe, s.singBox()} {
+		if os.Link(self, target) == nil {
+			continue
+		}
+		data, err := os.ReadFile(self)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, data, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.direct(a)
+	return s
+}
+
+func (s *stage) singBox() string { return filepath.Join(s.dataDir, config.SingBoxExeName) }
+
+func (s *stage) configPath() string { return filepath.Join(s.dataDir, config.SingBoxConfigFile) }
+
+func (s *stage) direct(a act) {
+	s.t.Helper()
+	data, _ := json.Marshal(a)
+	if err := os.WriteFile(s.configPath(), data, 0644); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func (s *stage) noted(name string) bool {
+	_, err := os.Stat(filepath.Join(s.dataDir, name))
+	return err == nil
+}
+
+func (s *stage) launch() *Session {
+	s.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), patience)
+	defer cancel()
+	session, err := launch(ctx, s.exe)
+	if err != nil {
+		s.t.Fatalf("launch: %v", err)
+	}
+	s.t.Cleanup(session.Close)
+	return session
+}
+
+func eventually(t *testing.T, what string, check func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(patience)
+	for !check() {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: not within %v", what, patience)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func alive(pid int) bool {
+	process, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(process)
+	state, _ := windows.WaitForSingleObject(process, 0)
+	return state == uint32(windows.WAIT_TIMEOUT)
+}
+
+func await(t *testing.T, session *Session, kind string) (found Event, logBefore []string) {
+	t.Helper()
+	var lines []string
+	timeout := time.After(patience)
+	for {
+		select {
+		case event, open := <-session.Events():
+			if !open {
+				t.Fatalf("the session ended before a %q message; log so far: %q", kind, lines)
+			}
+			if event.Kind == kind {
+				return event, lines
+			}
+			if event.Kind == MsgLog {
+				lines = append(lines, event.Text)
+			} else if event.Kind != MsgStarted {
+				t.Fatalf("got the message %q %q while waiting for %q; log so far: %q", event.Kind, event.Text, kind, lines)
+			}
+		case <-timeout:
+			t.Fatalf("no %q message within %v; log so far: %q", kind, patience, lines)
+		}
+	}
+}
+
+func awaitLine(t *testing.T, session *Session, text string) []string {
+	t.Helper()
+	var lines []string
+	timeout := time.After(patience)
+	for {
+		select {
+		case event, open := <-session.Events():
+			if !open || (event.Kind != MsgLog && event.Kind != MsgStarted) {
+				t.Fatalf("the session ended (%q %q) before a line with %q; log so far: %q", event.Kind, event.Text, text, lines)
+			}
+			if event.Kind == MsgLog {
+				lines = append(lines, event.Text)
+				if strings.Contains(event.Text, text) {
+					return lines
+				}
+			}
+		case <-timeout:
+			t.Fatalf("no line with %q within %v; log so far: %q", text, patience, lines)
+		}
+	}
+}
+
+func started(t *testing.T, session *Session) int {
+	t.Helper()
+	event, _ := await(t, session, MsgStarted)
+	pid, err := strconv.Atoi(event.Text)
+	if err != nil || !alive(pid) {
+		t.Fatalf("the supervisor names the process %q, which does not run", event.Text)
+	}
+	return pid
+}
+
+func TestStopLetsSingBoxShutDownInOrder(t *testing.T) {
+	s := newStage(t, act{Behaviour: "obedient"})
+	session := s.launch()
+	pid := started(t, session)
+	awaitLine(t, session, "sing-box started")
+
+	session.Stop()
+	exited, lines := await(t, session, MsgExited)
+	if exited.Text != "0" {
+		t.Errorf("sing-box's exit code is reported as %q, want 0", exited.Text)
+	}
+	if !s.noted(shutDownNote) {
+		t.Errorf("sing-box was ended without a chance to shut down; its last lines: %q", lines)
+	}
+	if last := strings.Join(lines, "\n"); strings.Contains(last, "was ended") {
+		t.Errorf("the log says that sing-box was ended by force: %q", lines)
+	}
+	eventually(t, "sing-box should be gone", func() bool { return !alive(pid) })
+}
+
+func TestStopEndsASingBoxThatWillNotGo(t *testing.T) {
+	s := newStage(t, act{Behaviour: "stubborn"})
+	session := s.launch()
+	pid := started(t, session)
+	awaitLine(t, session, "sing-box started")
+
+	asked := time.Now()
+	session.Stop()
+	_, lines := await(t, session, MsgExited)
+	if waited := time.Since(asked); waited < gracePeriod-time.Second {
+		t.Errorf("sing-box was ended after %v, before its %v to shut down were over", waited, gracePeriod)
+	}
+	if last := strings.Join(lines, "\n"); !strings.Contains(last, "did not shut down within") {
+		t.Errorf("the log does not say that sing-box was ended by force: %q", lines)
+	}
+	eventually(t, "sing-box should be gone", func() bool { return !alive(pid) })
+}
+
+func TestSingBoxEndsWhenGoSingGoesAway(t *testing.T) {
+	s := newStage(t, act{Behaviour: "obedient"})
+	session := s.launch()
+	pid := started(t, session)
+	awaitLine(t, session, "sing-box started")
+
+	// What the supervisor sees when go-sing is killed.
+	session.Close()
+	eventually(t, "sing-box should be gone", func() bool { return !alive(pid) })
+	if !s.noted(shutDownNote) {
+		t.Errorf("sing-box was ended without a chance to shut down")
+	}
+}
+
+func TestExitOfSingBoxIsReported(t *testing.T) {
+	s := newStage(t, act{Behaviour: "failing", ExitCode: 3})
+	session := s.launch()
+	exited, lines := await(t, session, MsgExited)
+	if exited.Text != "3" {
+		t.Errorf("the exit code is reported as %q, want 3", exited.Text)
+	}
+	if got := strings.Join(lines, "\n"); !strings.Contains(got, "start service: no luck") {
+		t.Errorf("sing-box's last words did not arrive; got %q", got)
+	}
+}
+
+func TestMissingSingBoxIsReported(t *testing.T) {
+	s := newStage(t, act{Behaviour: "obedient"})
+	if err := os.Remove(s.singBox()); err != nil {
+		t.Fatal(err)
+	}
+	session := s.launch()
+	if failure, _ := await(t, session, MsgError); !strings.Contains(failure.Text, "sing-box") {
+		t.Errorf("the failure is reported as %q", failure.Text)
+	}
+}
+
+func TestOutputIsCleanedAndWrittenToTheLogFile(t *testing.T) {
+	s := newStage(t, act{Behaviour: "obedient"})
+	session := s.launch()
+	started(t, session)
+	lines := awaitLine(t, session, "sing-box started")
+	if last := lines[len(lines)-1]; last != "INFO[0000] sing-box started (0.00s)" {
+		t.Errorf("the line arrived as %q, want it without the colour codes", last)
+	}
+	session.Stop()
+	await(t, session, MsgExited)
+
+	logged, err := os.ReadFile(filepath.Join(s.dataDir, config.SingBoxLogDir, config.SingBoxLogFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"INFO[0000] sing-box started (0.00s)", "INFO[0000] sing-box closed"} {
+		if !strings.Contains(string(logged), want) {
+			t.Errorf("the log file lacks the line %q; it holds %q", want, logged)
+		}
+	}
+	if strings.Contains(string(logged), "\x1b") {
+		t.Errorf("the log file holds colour codes: %q", logged)
+	}
+}
+
+func TestEarlierLogIsKept(t *testing.T) {
+	s := newStage(t, act{Behaviour: "failing"})
+	logDir := filepath.Join(s.dataDir, config.SingBoxLogDir)
+	for run := 1; run <= keptLogs+3; run++ {
+		// The archive's name has the second in it, so two runs in one second share one.
+		os.MkdirAll(logDir, 0755)
+		stamp := time.Date(2026, 1, 1, 0, 0, run, 0, time.UTC).Format("20060102_150405")
+		os.WriteFile(filepath.Join(logDir, config.SingBoxLogFile+"."+stamp), []byte("older"), 0644)
+	}
+	if err := os.WriteFile(filepath.Join(logDir, config.SingBoxLogFile), []byte("the session before\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	session := s.launch()
+	await(t, session, MsgExited)
+
+	archives, _ := filepath.Glob(filepath.Join(logDir, config.SingBoxLogFile+".*"))
+	if len(archives) != keptLogs {
+		t.Errorf("%d earlier logs are kept, want %d: %v", len(archives), keptLogs, archives)
+	}
+	kept := false
+	for _, archive := range archives {
+		if data, _ := os.ReadFile(archive); string(data) == "the session before\n" {
+			kept = true
+		}
+	}
+	if !kept {
+		t.Errorf("the log of the session before is not among the kept ones")
+	}
+	if now, _ := os.ReadFile(filepath.Join(logDir, config.SingBoxLogFile)); strings.Contains(string(now), "the session before") {
+		t.Errorf("the new log starts with the old one's lines: %q", now)
+	}
+}
+
+func TestBusyOutputDoesNotHoldSingBoxUp(t *testing.T) {
+	const lines = 300000
+	s := newStage(t, act{Behaviour: "chatty", Lines: lines})
+	session := s.launch()
+
+	// Nobody takes the supervisor's messages, as when go-sing's window is frozen, and sing-box must get its lines written all the same.
+	eventually(t, "sing-box should get its lines written", func() bool { return s.noted(chatterNote) })
+
+	got := awaitLine(t, session, "sing-box started")
+	leftOut := false
+	for _, line := range got {
+		if strings.Contains(line, "left out") {
+			leftOut = true
+		}
+	}
+	if len(got) >= lines || !leftOut {
+		t.Errorf("%d of %d lines arrived, and a note about lines left out: %v; want fewer lines and the note", len(got), lines, leftOut)
+	}
+	session.Stop()
+	await(t, session, MsgExited)
+
+	logged, err := os.ReadFile(filepath.Join(s.dataDir, config.SingBoxLogDir, config.SingBoxLogFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logged), fmt.Sprintf("chatter %d of %d", lines, lines)) {
+		t.Errorf("the log file lacks sing-box's last line")
+	}
+}
+
+func TestStrayOfAnEarlierRunIsEnded(t *testing.T) {
+	s := newStage(t, act{Behaviour: "stubborn"})
+	stray := exec.Command(s.singBox(), "run", "-c", s.configPath(), "-D", filepath.Dir(s.exe))
+	stray.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	if err := stray.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		stray.Process.Kill()
+		stray.Wait()
+	})
+	s.direct(act{Behaviour: "obedient"})
+
+	session := s.launch()
+	pid := started(t, session)
+	if alive(stray.Process.Pid) {
+		t.Errorf("the sing-box that an earlier run left behind still runs beside the new one")
+	}
+	session.Stop()
+	await(t, session, MsgExited)
+	eventually(t, "sing-box should be gone", func() bool { return !alive(pid) })
+}
+
+// A go-sing that has stopped waiting, as after Quit while Windows still asks, must not get a sing-box that nothing watches.
+func TestSingBoxIsNotStartedBeforeGoSingAnswers(t *testing.T) {
+	s := newStage(t, act{Behaviour: "chatty", Lines: 1})
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	supervisor := exec.Command(s.exe, Command, listener.Addr().String(), "the-token")
+	supervisor.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	if err := supervisor.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() {
+		supervisor.Wait()
+		close(ended)
+	}()
+	t.Cleanup(func() {
+		supervisor.Process.Kill()
+		<-ended
+	})
+
+	conn, err := acceptSupervisor(listener.(*net.TCPListener), "the-token", usualTimeouts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Second)
+	conn.Close()
+	select {
+	case <-ended:
+	case <-time.After(patience):
+		t.Fatalf("the supervisor still runs although go-sing hung up on it")
+	}
+	if code := supervisor.ProcessState.ExitCode(); code != 2 {
+		t.Errorf("the supervisor that was not welcomed exited with code %d, want 2", code)
+	}
+	if s.noted(chatterNote) {
+		t.Errorf("sing-box was started for a go-sing that had not answered")
+	}
+}
+
+func TestLaunchGivesUpWhileWindowsStillAsks(t *testing.T) {
+	asked, answered := make(chan struct{}), make(chan struct{})
+	usual := startSupervisor
+	startSupervisor = func(exe, address, token string) (<-chan struct{}, error) {
+		close(asked)
+		<-answered
+		return nil, elevation.ErrCancelled
+	}
+	defer func() {
+		close(answered)
+		startSupervisor = usual
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		_, err := launch(ctx, "go-sing.exe")
+		result <- err
+	}()
+	<-asked
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("launch returned %v, want the context's error", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("launch still waits for the answer to Windows' prompt after it was told to give up")
+	}
+}
+
+func TestSingBoxThatEndsByItselfIsNotSaidToBeEnded(t *testing.T) {
+	// The request to stop has to arrive just after sing-box has gone, which does not happen every time.
+	for round := 0; round < 12; round++ {
+		s := newStage(t, act{Behaviour: "failing", ExitCode: 1})
+		session := s.launch()
+		awaitLine(t, session, "start service: no luck")
+		session.Stop()
+		_, lines := await(t, session, MsgExited)
+		if last := strings.Join(lines, "\n"); strings.Contains(last, "was ended") {
+			t.Fatalf("round %d: the log says that a sing-box that had ended by itself was ended by force: %q", round, lines)
+		}
+	}
+}
+
+func TestSupervisorTalksOnlyToThisMachine(t *testing.T) {
+	if _, err := dialApp("192.0.2.1:80"); err == nil || !strings.Contains(err.Error(), "not an address of this machine") {
+		t.Errorf("an address elsewhere was not refused: %v", err)
+	}
+	if _, err := dialApp("localhost:80"); err == nil {
+		t.Errorf("a name was accepted in place of an address")
+	}
+}

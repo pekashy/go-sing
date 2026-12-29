@@ -1,0 +1,173 @@
+name: e2e
+
+# Runs the end-to-end tests of go-sing in a Windows virtual machine on the runner;
+# e2e/README.md says how the machine's disk image is built ("The Windows image") and
+# what of it the cache of GitHub Actions keeps between runs ("In GitHub Actions").
+on:
+  workflow_dispatch:
+  push:
+
+# A run that is installing Windows is left to finish, because the next run needs
+# what it puts into the cache; of the runs that wait behind it only the newest starts.
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: false
+
+# Naming the shell makes a step fail when any command of a pipeline fails.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # A repository's caches may take 10 GB together, which is less than the two
+          # installed Windows versions need; the larger one is installed in every run.
+          - target: win10-x64
+            cache: true
+          - target: win11-x64
+            cache: false
+    env:
+      # The runner's root disk is too small for a Windows image; /mnt has the room.
+      GOSING_VM_DIR: /mnt/gosing-vm
+      # A job boots its machine once unless a test hangs, so saving a running machine would cost more than it saves.
+      GOSING_VM_LIVE: '0'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Allow this user to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo mkdir -p "$GOSING_VM_DIR"
+          sudo chown "$USER" "$GOSING_VM_DIR"
+
+      - name: Install QEMU and the image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils ovmf wimtools xorriso libarchive-tools gcc-mingw-w64-x86-64 tesseract-ocr
+
+      - name: Identify the Windows layer
+        id: windows
+        if: matrix.cache
+        run: |
+          key="$(bash e2e/vm/build-image.sh ${{ matrix.target }} --windows-key)"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Take the Windows layer from the cache
+        id: cache
+        if: matrix.cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ env.GOSING_VM_DIR }}/images/${{ matrix.target }}/windows.*
+            ${{ env.GOSING_VM_DIR }}/images/${{ matrix.target }}/id_ed25519*
+          key: windows-${{ matrix.target }}-${{ steps.windows.outputs.key }}
+
+      - name: Install Windows
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: bash e2e/vm/build-image.sh ${{ matrix.target }} --only-windows 2>&1 | tee "$RUNNER_TEMP/build-image.log"
+
+      # The sizes say whether the choice in the matrix above still holds.
+      - name: Report the size of the Windows layer
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          cd "$GOSING_VM_DIR/images/${{ matrix.target }}"
+          plain="$(du -h windows.qcow2 | cut -f1)"
+          packed="$(zstd -T0 --long=30 -c windows.qcow2 | wc -c | awk '{printf "%.1f GiB", $1 / 1073741824}')"
+          echo "::notice title=${{ matrix.target }} Windows layer::$plain on disk, about $packed in the cache"
+
+      # Saved before the tests run, so that a failing test does not cost the next run an installation.
+      - name: Put the Windows layer into the cache
+        if: matrix.cache && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ env.GOSING_VM_DIR }}/images/${{ matrix.target }}/windows.*
+            ${{ env.GOSING_VM_DIR }}/images/${{ matrix.target }}/id_ed25519*
+          key: windows-${{ matrix.target }}-${{ steps.windows.outputs.key }}
+
+      - name: Apply the test machine's settings
+        run: bash e2e/vm/build-image.sh ${{ matrix.target }} 2>&1 | tee -a "$RUNNER_TEMP/build-image.log"
+
+      - name: Run the tests
+        run: bash e2e/run.sh ${{ matrix.target }} 2>&1 | tee "$RUNNER_TEMP/tests.log"
+
+      # The end of each log becomes an annotation, which shows on the run's page
+      # without opening the log, and which can be read without signing in.
+      - name: Summarise
+        if: always()
+        run: |
+          annotate() { # annotate <level> <title> <file> [lines]
+            python3 e2e/vm/annotate.py "$@" || echo "::warning title=${{ matrix.target }} summary::annotate.py ended with $?"
+          }
+          failed() { # failed <test.json>
+            local n status
+            for n in 1 2 3 4 5; do
+              status=0
+              { python3 e2e/vm/summary.py --failure "$n" "$1" > "$RUNNER_TEMP/failure.txt" \
+                  && python3 e2e/vm/summary.py --failure "$n" "$1" 3900 > "$RUNNER_TEMP/failure-short.txt"; } || status=$?
+              if [ "$status" != 0 ]; then
+                # 3 says that fewer tests failed; anything else is a fault of the script, which must not fail a run that passed.
+                [ "$status" = 3 ] || echo "::warning title=${{ matrix.target }} summary::summary.py --failure $n ended with $status"
+                break
+              fi
+              { echo '```'; cat "$RUNNER_TEMP/failure.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+              annotate error "${{ matrix.target }} $(head -n 1 "$RUNNER_TEMP/failure-short.txt")" "$RUNNER_TEMP/failure-short.txt"
+            done
+          }
+          # What Windows makes of the machine depends on the runner's processor, which differs from run to run.
+          echo "::notice title=${{ matrix.target }} runner::$(awk -F': ' '/^model name/ { print $2; exit }' /proc/cpuinfo), $(uname -sr), $(qemu-system-x86_64 --version | sed -n 1p)"
+          # A second try that went well would otherwise leave what the first one's screen said in the log only.
+          if grep -q 'Windows is not installed after' "$RUNNER_TEMP/build-image.log" 2>/dev/null; then
+            sed -n '/Windows is not installed after/,/installing once more/p' "$RUNNER_TEMP/build-image.log" > "$RUNNER_TEMP/hung.txt"
+            annotate warning "${{ matrix.target }} installation that hung" "$RUNNER_TEMP/hung.txt" 40
+          fi
+          # Without the log's follower run.sh asks the VM over a new connection every five seconds, which a run that passed would hide.
+          if grep -q "the log's follower ended before" "$RUNNER_TEMP/tests.log" 2>/dev/null; then
+            grep "the log's follower ended before" "$RUNNER_TEMP/tests.log" > "$RUNNER_TEMP/follower.txt"
+            annotate warning "${{ matrix.target }} log follower" "$RUNNER_TEMP/follower.txt" 10
+          fi
+          results="$(ls -d "$GOSING_VM_DIR/results/${{ matrix.target }}"/* 2>/dev/null | tail -1 || true)"
+          # run.sh writes summary.txt as its last act, so a run without one was cut off.
+          if [ -n "$results" ] && [ -f "$results/summary.txt" ]; then
+            { echo '```'; cat "$results/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            annotate notice "${{ matrix.target }} test results" "$results/summary.txt" 60
+            failed "$results/test.json"
+          elif [ -f "$RUNNER_TEMP/tests.log" ]; then
+            echo 'The test run was cut off.' >> "$GITHUB_STEP_SUMMARY"
+            if [ -n "$results" ] && [ -s "$results/test.json" ]; then
+              if python3 e2e/vm/summary.py "$results/test.json" > "$RUNNER_TEMP/so-far.txt"; then
+                { echo '```'; cat "$RUNNER_TEMP/so-far.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+                annotate notice "${{ matrix.target }} results before the run was cut off" "$RUNNER_TEMP/so-far.txt" 60
+              else
+                echo "::warning title=${{ matrix.target }} summary::summary.py ended with $?"
+              fi
+              failed "$results/test.json"
+            fi
+            annotate error "${{ matrix.target }} test run" "$RUNNER_TEMP/tests.log" 40
+          else
+            echo 'The test machine was not built.' >> "$GITHUB_STEP_SUMMARY"
+            annotate error "${{ matrix.target }} image build" "$RUNNER_TEMP/build-image.log" 45
+          fi
+
+      - name: Keep the log and the screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-${{ matrix.target }}
+          path: ${{ env.GOSING_VM_DIR }}/results
+          if-no-files-found: ignore

@@ -1,0 +1,44 @@
+name: unit
+
+# Runs the tests that need no virtual machine: the config checks, the VPN
+# controller and the sing-box installer on both systems, and on Windows also the
+# supervisor with a stand-in sing-box and the packages that draw the window.
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            packages: ./config/... ./vpn/... ./internal/...
+          # The window's packages need a C compiler and OpenGL headers, which only the Windows runner has ready.
+          - os: windows-latest
+            packages: . ./config/... ./vpn/... ./internal/... ./ui/...
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Vet
+        run: go vet ${{ matrix.packages }}
+
+      - name: Test
+        shell: bash
+        run: |
+          set -o pipefail
+          if go test -count=1 ${{ matrix.packages }} 2>&1 | tee test.log; then
+            exit 0
+          fi
+          # The failures become an annotation, which the run's page shows without the log.
+          grep -E -A 8 -- '^\s*--- FAIL|^panic:|^FAIL' test.log | head -n 60 | sed -e 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }' > failures.txt
+          echo "::error title=Unit tests failed on ${{ matrix.os }}::$(cat failures.txt)"
+          exit 1
