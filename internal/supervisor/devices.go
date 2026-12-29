@@ -39,10 +39,12 @@ func waitForDevices(names []string, stop <-chan struct{}, note func(string)) boo
 			return false
 		case <-time.After(devicePoll):
 		}
-		if left() == "" {
+		current := left()
+		if current == "" {
 			note(fmt.Sprintf("[The network device %s was gone after %v]", name, time.Since(began).Round(time.Second)))
 			return true
 		}
+		name = current
 		if time.Since(began) >= deviceLimit {
 			note(fmt.Sprintf("[The network device %s is still there after %v; sing-box starts all the same]", name, deviceLimit))
 			return true

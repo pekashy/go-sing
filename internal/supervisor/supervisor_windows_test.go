@@ -537,6 +537,9 @@ func TestLeftoverDeviceHoldsTheStartBack(t *testing.T) {
 
 	session := s.launch()
 	awaitLine(t, session, "network device "+device+" of an earlier sing-box is still there")
+	if log, _ := os.ReadFile(filepath.Join(s.dataDir, config.SingBoxLogDir, config.SingBoxLogFile)); !strings.Contains(string(log), "of an earlier sing-box is still there") {
+		t.Errorf("the note is not in the log file while the supervisor waits: %q", log)
+	}
 	session.Stop()
 	timeout := time.After(patience)
 	for {

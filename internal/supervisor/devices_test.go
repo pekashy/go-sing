@@ -9,7 +9,8 @@ import (
 func TestWaitForDevices(t *testing.T) {
 	limit, poll, exists := deviceLimit, devicePoll, deviceExists
 	t.Cleanup(func() { deviceLimit, devicePoll, deviceExists = limit, poll, exists })
-	deviceLimit, devicePoll = 200*time.Millisecond, time.Millisecond
+	// Only the device that stays may meet the limit, however slowly the machine runs.
+	deviceLimit, devicePoll = time.Minute, time.Millisecond
 
 	// looks counts down the looks that still find each device.
 	looks := map[string]int{}
@@ -40,12 +41,18 @@ func TestWaitForDevices(t *testing.T) {
 	}
 
 	looks["gosing1"] = 1 << 30
+	deviceLimit = 200 * time.Millisecond
 	began := time.Now()
 	if ok, notes := wait([]string{"gosing1"}, nil); !ok || len(notes) != 2 || !strings.Contains(notes[1], "still there after") {
 		t.Errorf("with a device that stays: got %v and the notes %q", ok, notes)
 	}
 	if waited := time.Since(began); waited < deviceLimit {
 		t.Errorf("with a device that stays, the wait ended after %v, before the limit of %v", waited, deviceLimit)
+	}
+
+	looks["first"], looks["second"] = 3, 1<<30
+	if ok, notes := wait([]string{"first", "second"}, nil); !ok || len(notes) != 2 || !strings.Contains(notes[1], "second is still there after") {
+		t.Errorf("with one device that goes and one that stays: got %v and the notes %q", ok, notes)
 	}
 
 	stop := make(chan struct{})

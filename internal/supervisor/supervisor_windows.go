@@ -131,6 +131,7 @@ func supervise(app *link) int {
 	}
 	if !waitForDevices(devices, stop, func(text string) {
 		logs.WriteLine(text)
+		logs.Flush()
 		app.send(MsgLog, text)
 	}) {
 		return 0
