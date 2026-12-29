@@ -30,10 +30,16 @@ while ($true) {
         if ([Diagnostics.Process]::GetProcessesByName($Program).Length -gt 0) {
             $seen = $true
         } elseif ($seen -or [IO.File]::Exists($Log) -or ((Get-Date) - $began).TotalSeconds -gt $Patience) {
-            # The program may have written its exit code and ended between the two looks above.
+            # Between the looks above the program may have ended after writing its exit code, or have just started.
             Start-Sleep -Seconds 1
             $code = Get-ExitCode
-            if ($code) { $end = "@@e2e-exit $code" } else { $end = '@@e2e-died' }
+            if ($code) {
+                $end = "@@e2e-exit $code"
+            } elseif ([Diagnostics.Process]::GetProcessesByName($Program).Length -gt 0) {
+                $seen = $true
+            } else {
+                $end = '@@e2e-died'
+            }
         }
     }
     $round++
