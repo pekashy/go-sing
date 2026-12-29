@@ -287,15 +287,15 @@ func (u *upgrade) startAfterUpgrade() {
 		}
 		if sessionEndings(state.Logs) == ended {
 			u.note("traffic flowed through the VPN %v after Start was pressed", time.Since(pressed).Round(time.Second))
-			waited := false
+			again := false
 			for _, line := range strings.Split(state.Logs, "\n") {
-				if strings.Contains(line, "network device "+tunInterface) {
+				if strings.Contains(line, "it starts again in") {
 					u.note("go-sing's log: %s", strings.TrimSpace(line))
-					waited = true
+					again = true
 				}
 			}
-			if !waited {
-				u.note("go-sing did not have to wait for the network device %s", tunInterface)
+			if !again {
+				u.note("sing-box made its network device at the first try")
 			}
 			return
 		}
