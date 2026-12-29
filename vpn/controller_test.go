@@ -392,10 +392,13 @@ func TestSingBoxThatIsStartedAgainIsStartingAgain(t *testing.T) {
 	r.start()
 	r.session.send(supervisor.MsgStarted, "4242")
 	r.waitFor(Running)
+	// The send of the next message orders this write before the controller reads it.
+	readyGrace = time.Minute
 	r.session.send(supervisor.MsgLog, "FATAL[0015] start service: start inbound/tun[tun-in]: configure tun interface: Cannot create a file when that file already exists.")
 	r.session.send(supervisor.MsgLog, "[sing-box could not make its network device, which Windows may still be taking away from an earlier sing-box; it starts again in 2s]")
-	r.session.send(supervisor.MsgStarted, "4243")
+	r.session.send(supervisor.MsgRestarting, "")
 	r.waitFor(Starting)
+	r.session.send(supervisor.MsgStarted, "4243")
 	r.session.send(supervisor.MsgLog, "INFO[0000] sing-box started (0.31s)")
 	r.waitFor(Running)
 	eventually(t, "the log should say that the connection is established", func() bool {

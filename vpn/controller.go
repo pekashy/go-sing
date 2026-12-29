@@ -45,7 +45,9 @@ type Status struct {
 var (
 	// readyGrace is how long sing-box may run without saying that it started
 	// before go-sing stops waiting for that line; a quiet log level hides it.
-	readyGrace = 15 * time.Second
+	// It outlasts the 15 seconds after which sing-box gives up on a network
+	// device that Windows refuses, which the supervisor then starts again.
+	readyGrace = 20 * time.Second
 	// shutdownGrace covers the supervisor's own patience with sing-box and a margin.
 	shutdownGrace = 12 * time.Second
 )
@@ -247,9 +249,10 @@ func (c *Controller) superviseSession(launching context.Context) (outcomeForUser
 		case event := <-current.Events():
 			switch event.Kind {
 			case supervisor.MsgStarted:
-				// A second one comes when the supervisor starts sing-box again, after one that could not make its network device.
-				c.becomeStarting()
 				notReady = time.After(readyGrace)
+			case supervisor.MsgRestarting:
+				notReady = nil
+				c.becomeStarting()
 			case supervisor.MsgLog:
 				c.logger.SingBoxLog(event.Text)
 				if strings.Contains(event.Text, supervisor.StartedLine) && c.becomeRunning() {
