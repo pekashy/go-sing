@@ -160,6 +160,7 @@ func supervise(app *link) int {
 	configPath := filepath.Join(dataDir, config.SingBoxConfigFile)
 	pacing := restarts{began: time.Now()}
 	for {
+		startedAt := time.Now()
 		sing, err := startSingBox(singBox, configPath, appDir)
 		if err != nil {
 			finish(MsgError, err.Error())
@@ -182,18 +183,17 @@ func supervise(app *link) int {
 			finish(MsgExited, strconv.Itoa(sing.code))
 			return 0
 		}
-		pause, again := pacing.next(time.Now())
+		pause, again := pacing.next(time.Now(), time.Since(startedAt))
 		if !again {
 			finish(MsgExited, strconv.Itoa(sing.code))
 			return 0
 		}
 		note(fmt.Sprintf("[sing-box could not make its network device, which Windows may still be taking away from an earlier sing-box; it starts again in %v]", pause))
 		logs.Flush()
-		select {
-		case <-stop:
+		app.send(MsgRestarting, "")
+		if !rest(stop, pause) {
 			finish(MsgExited, strconv.Itoa(sing.code))
 			return 0
-		case <-time.After(pause):
 		}
 	}
 }

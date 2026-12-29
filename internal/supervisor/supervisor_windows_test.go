@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 			strayRoot = filepath.Dir(filepath.Dir(exe))
 		}
 		// A test would otherwise wait minutes for a sing-box that is never let up.
-		firstRestartPause, restartLimit = 200*time.Millisecond, 5*time.Second
+		firstRestartPause, restartLimit, slowRefusal = 200*time.Millisecond, 5*time.Second, 300*time.Millisecond
 		os.Exit(Main(os.Args[2:]))
 	}
 	if exe, err := os.Executable(); err == nil && strings.EqualFold(filepath.Base(exe), config.SingBoxExeName) {
@@ -44,7 +44,8 @@ func TestMain(m *testing.M) {
 type act struct {
 	// Behaviour is "obedient", "stubborn" (ignores the request to shut down),
 	// "failing" (exits at once with ExitCode), "chatty" (prints Lines lines first)
-	// or "refused" (fails as when Windows refuses its network device, the first Refusals times, then obeys).
+	// "refused" (fails after a while as when Windows refuses its network device, the first Refusals times, then obeys)
+	// or "not-ready" (fails at once while it makes its network device, every time).
 	Behaviour string `json:"behaviour"`
 	Lines     int    `json:"lines"`
 	ExitCode  int    `json:"exit_code"`
@@ -89,10 +90,14 @@ func actAsSingBox() int {
 		runs, _ := os.ReadFile(filepath.Join(notes, runsNote))
 		os.WriteFile(filepath.Join(notes, runsNote), append(runs, '.'), 0644)
 		if len(runs) < a.Refusals {
+			time.Sleep(500 * time.Millisecond)
 			fmt.Fprintln(os.Stderr, "WARN[0010] inbound/tun[tun-in]: open interface take too much time to finish!")
 			fmt.Fprintln(os.Stderr, "FATAL[0015] start service: start inbound/tun[tun-in]: configure tun interface: Cannot create a file when that file already exists.")
 			return 1
 		}
+	case "not-ready":
+		fmt.Fprintln(os.Stderr, "FATAL[0000] start service: start inbound/tun[tun-in]: configure tun interface: Element not found.")
+		return 1
 	}
 	fmt.Fprintln(os.Stderr, "\x1b[36mINFO\x1b[0m[0000] sing-box started (0.00s)")
 
@@ -212,7 +217,7 @@ func await(t *testing.T, session *Session, kind string) (found Event, logBefore 
 			}
 			if event.Kind == MsgLog {
 				lines = append(lines, event.Text)
-			} else if event.Kind != MsgStarted {
+			} else if event.Kind != MsgStarted && event.Kind != MsgRestarting {
 				t.Fatalf("got the message %q %q while waiting for %q; log so far: %q", event.Kind, event.Text, kind, lines)
 			}
 		case <-timeout:
@@ -228,7 +233,7 @@ func awaitLine(t *testing.T, session *Session, text string) []string {
 	for {
 		select {
 		case event, open := <-session.Events():
-			if !open || (event.Kind != MsgLog && event.Kind != MsgStarted) {
+			if !open || (event.Kind != MsgLog && event.Kind != MsgStarted && event.Kind != MsgRestarting) {
 				t.Fatalf("the session ended (%q %q) before a line with %q; log so far: %q", event.Kind, event.Text, text, lines)
 			}
 			if event.Kind == MsgLog {
@@ -617,6 +622,7 @@ func TestSingBoxIsStartedAgainWhileWindowsRefusesItsDevice(t *testing.T) {
 	session := s.launch()
 	var pids []string
 	var lines []string
+	restarts := 0
 	timeout := time.After(patience)
 	for done := false; !done; {
 		select {
@@ -626,6 +632,8 @@ func TestSingBoxIsStartedAgainWhileWindowsRefusesItsDevice(t *testing.T) {
 				t.Fatalf("the session ended before sing-box was up; log so far: %q", lines)
 			case event.Kind == MsgStarted:
 				pids = append(pids, event.Text)
+			case event.Kind == MsgRestarting:
+				restarts++
 			case event.Kind == MsgLog:
 				lines = append(lines, event.Text)
 				done = strings.Contains(event.Text, StartedLine)
@@ -636,8 +644,8 @@ func TestSingBoxIsStartedAgainWhileWindowsRefusesItsDevice(t *testing.T) {
 			t.Fatalf("sing-box was not up within %v; log so far: %q", patience, lines)
 		}
 	}
-	if len(pids) != 3 {
-		t.Errorf("sing-box was started %d times (%v), want three", len(pids), pids)
+	if len(pids) != 3 || restarts != 2 {
+		t.Errorf("sing-box was started %d times (%v) and the supervisor said %d times that it starts it again, want three and two", len(pids), pids, restarts)
 	}
 	if notes := strings.Count(strings.Join(lines, "\n"), "it starts again in"); notes != 2 {
 		t.Errorf("the log says %d times that sing-box starts again, want twice: %q", notes, lines)
@@ -700,4 +708,44 @@ func TestHeldLogFileIsOpenedOnceFree(t *testing.T) {
 		t.Fatalf("the log file was not opened once it was free: %v", err)
 	}
 	logs.Close()
+}
+
+func TestSingBoxThatFailsQuicklyIsStartedAgainOnce(t *testing.T) {
+	s := newStage(t, act{Behaviour: "not-ready"})
+	session := s.launch()
+	exited, lines := await(t, session, MsgExited)
+	if exited.Text != "1" {
+		t.Errorf("sing-box's exit code is reported as %q, want 1", exited.Text)
+	}
+	if runs := strings.Count(strings.Join(lines, "\n"), "Element not found"); runs != 2 {
+		t.Errorf("sing-box ran %d times, want twice: %q", runs, lines)
+	}
+}
+
+func TestStopDuringAPauseEndsTheSession(t *testing.T) {
+	s := newStage(t, act{Behaviour: "refused", Refusals: 1000})
+	session := s.launch()
+	awaitLine(t, session, "it starts again in")
+	session.Stop()
+	starts := 0
+	timeout := time.After(3 * time.Second)
+	for {
+		select {
+		case event, open := <-session.Events():
+			switch {
+			case !open:
+				t.Fatalf("the session ended without saying how sing-box ended")
+			case event.Kind == MsgStarted:
+				starts++
+			case event.Kind == MsgExited:
+				// The Stop can come just after the pause, as the next sing-box starts.
+				if starts > 1 {
+					t.Errorf("sing-box was started %d times after the Stop", starts)
+				}
+				return
+			}
+		case <-timeout:
+			t.Fatalf("the session did not end within 3s of a Stop during a pause")
+		}
+	}
 }

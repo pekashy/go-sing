@@ -33,7 +33,7 @@ func TestRestartsArePacedAndLimited(t *testing.T) {
 	r, now := restarts{began: began}, began.Add(15*time.Second)
 	var pauses []time.Duration
 	for {
-		pause, ok := r.next(now)
+		pause, ok := r.next(now, 15*time.Second)
 		if !ok {
 			break
 		}
@@ -42,5 +42,29 @@ func TestRestartsArePacedAndLimited(t *testing.T) {
 	}
 	if want := []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second}; !slices.Equal(pauses, want) {
 		t.Errorf("the pauses were %v, want %v", pauses, want)
+	}
+}
+
+func TestQuickFailureGetsOneMoreStart(t *testing.T) {
+	began := time.Unix(1000, 0)
+	r := restarts{began: began}
+	if _, ok := r.next(began.Add(time.Second), time.Second); !ok {
+		t.Fatalf("a sing-box that failed quickly once is not started again")
+	}
+	if _, ok := r.next(began.Add(4*time.Second), time.Second); ok {
+		t.Errorf("a sing-box that failed quickly twice is started again")
+	}
+}
+
+func TestStopWinsOverTheEndOfAPause(t *testing.T) {
+	stop := make(chan struct{})
+	close(stop)
+	for i := 0; i < 1000; i++ {
+		if rest(stop, 0) {
+			t.Fatalf("at try %d a pause that ended together with a Stop led to another start", i+1)
+		}
+	}
+	if !rest(make(chan struct{}), time.Millisecond) {
+		t.Errorf("a pause without a Stop did not lead to another start")
 	}
 }

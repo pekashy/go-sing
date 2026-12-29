@@ -16,6 +16,8 @@ const deviceRefused = "configure tun interface:"
 var (
 	firstRestartPause = 2 * time.Second
 	restartLimit      = 90 * time.Second
+	// slowRefusal tells Windows' refusal, after which sing-box gives up at 15 seconds, from a quicker failure.
+	slowRefusal = 10 * time.Second
 )
 
 // sayings keeps what one sing-box said that tells whether to start it again.
@@ -42,14 +44,37 @@ func (s *sayings) refusedBeforeUp() bool {
 type restarts struct {
 	began time.Time
 	pause time.Duration
+	quick bool
 }
 
-// next doubles the pause at each start, and says false once a start would come after the limit.
-func (r *restarts) next(now time.Time) (time.Duration, bool) {
+// next doubles the pause at each start, and says false once a start would come after the limit. A sing-box that
+// failed quicker than Windows refuses a device has another cause, which is worth one more start only.
+func (r *restarts) next(now time.Time, lasted time.Duration) (time.Duration, bool) {
+	if lasted < slowRefusal {
+		if r.quick {
+			return 0, false
+		}
+		r.quick = true
+	}
 	if r.pause == 0 {
 		r.pause = firstRestartPause
 	} else {
 		r.pause *= 2
 	}
 	return r.pause, now.Add(r.pause).Sub(r.began) <= restartLimit
+}
+
+// rest waits out the pause and says whether to start sing-box again; a Stop that comes as the pause ends wins.
+func rest(stop <-chan struct{}, pause time.Duration) bool {
+	select {
+	case <-stop:
+		return false
+	case <-time.After(pause):
+	}
+	select {
+	case <-stop:
+		return false
+	default:
+		return true
+	}
 }
