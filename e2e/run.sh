@@ -123,7 +123,9 @@ agent_pid=$!
 scale="${GOSING_E2E_SCALE:-1}"
 [ "$QEMU_ACCEL" = tcg ] && [ -z "${GOSING_E2E_SCALE:-}" ] && scale=10
 
-cp "$VM_LIB_DIR/start-tests.ps1" "$stage/"
+cp "$VM_LIB_DIR/start-tests.ps1" "$VM_LIB_DIR/follow-tests.ps1" "$stage/"
+# Not in the stage, which is copied into the VM.
+follow_log="$stage.follow.log"
 : > "$stage/done.txt"
 : > "$results/test.log"
 : > "$results/test.json"
@@ -162,17 +164,41 @@ run_part() {
 
     log "running the tests (log: $results/test.log)"
     vm_ssh 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\e2e\bin\start-tests.ps1'
+    : > "$follow_log"
     {
-        vm_ssh 'while (-not (Test-Path C:\e2e\results\test.log)) { Start-Sleep -Milliseconds 500 }
-                Get-Content C:\e2e\results\test.log -Wait -Encoding UTF8 | ForEach-Object { $_.TrimStart([char]22) }' 2>/dev/null \
-            | grep -a --line-buffered -E '^(=== RUN|--- |PASS|FAIL|ok|panic)' || true
+        vm_ssh 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\e2e\bin\follow-tests.ps1' 2>"$follow_log.err" \
+            | tee "$follow_log" | grep -a --line-buffered -E '^(=== RUN|--- |PASS|FAIL|ok|panic)' || true
     } &
     tail_pid=$!
 
     status=""
-    local answer last_answer=$SECONDS
+    local answer following said last_answer=$SECONDS asking=""
     while [ -z "$status" ]; do
         sleep 5
+        # The follower is looked at before its output, so one found gone has written its last line already.
+        following=""
+        still_ours "$tail_pid" && following=1
+        answer="$(grep -a -m 1 '^@@e2e-' "$follow_log" | tr -d '\r' || true)"
+        case "$answer" in
+            "@@e2e-exit "*)
+                status="${answer#@@e2e-exit }"
+                continue
+                ;;
+            @@e2e-died)
+                status=died
+                continue
+                ;;
+        esac
+        if [ -n "$following" ]; then
+            last_answer=$SECONDS
+            continue
+        fi
+        if [ -z "$asking" ]; then
+            asking=1
+            said="$(head -c 600 "$follow_log.err" | tr -s '\r\n' ' ' || true)"
+            said="${said% }"
+            log "the log's follower ended before the tests did${said:+ (it said: $said)}, so run.sh asks the VM every five seconds how they are"
+        fi
         answer="$(progress)"
         case "$answer" in
             running)

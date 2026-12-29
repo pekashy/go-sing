@@ -112,7 +112,9 @@ What the two scripts set up:
    go-sing's window.
 2. It copies them to `C:\e2e\bin` and starts the test program as a scheduled task
    of the logged-on user. A program started over SSH runs in a session without a
-   desktop, where go-sing's window cannot exist.
+   desktop, where go-sing's window cannot exist. Over one SSH connection
+   `vm/follow-tests.ps1` then prints the program's log as it grows, and at the end
+   how the program ended.
 3. The test program runs without administrator rights, like a user's programs. For
    what needs those rights it starts a second copy of itself elevated, the agent
    (`tests/agent.go`), and talks to it over a loopback connection.

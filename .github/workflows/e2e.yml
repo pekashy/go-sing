@@ -136,6 +136,11 @@ jobs:
             sed -n '/Windows is not installed after/,/installing once more/p' "$RUNNER_TEMP/build-image.log" > "$RUNNER_TEMP/hung.txt"
             annotate warning "${{ matrix.target }} installation that hung" "$RUNNER_TEMP/hung.txt" 40
           fi
+          # Without the log's follower run.sh asks the VM over a new connection every five seconds, which a run that passed would hide.
+          if grep -q "the log's follower ended before" "$RUNNER_TEMP/tests.log" 2>/dev/null; then
+            grep "the log's follower ended before" "$RUNNER_TEMP/tests.log" > "$RUNNER_TEMP/follower.txt"
+            annotate warning "${{ matrix.target }} log follower" "$RUNNER_TEMP/follower.txt" 10
+          fi
           results="$(ls -d "$GOSING_VM_DIR/results/${{ matrix.target }}"/* 2>/dev/null | tail -1 || true)"
           # run.sh writes summary.txt as its last act, so a run without one was cut off.
           if [ -n "$results" ] && [ -f "$results/summary.txt" ]; then
