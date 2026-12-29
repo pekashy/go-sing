@@ -31,6 +31,8 @@ func TestMain(m *testing.M) {
 		if exe, err := os.Executable(); err == nil {
 			strayRoot = filepath.Dir(filepath.Dir(exe))
 		}
+		// A test would otherwise wait minutes for a sing-box that is never let up.
+		firstRestartPause, restartLimit = 200*time.Millisecond, 5*time.Second
 		os.Exit(Main(os.Args[2:]))
 	}
 	if exe, err := os.Executable(); err == nil && strings.EqualFold(filepath.Base(exe), config.SingBoxExeName) {
@@ -41,15 +43,19 @@ func TestMain(m *testing.M) {
 
 type act struct {
 	// Behaviour is "obedient", "stubborn" (ignores the request to shut down),
-	// "failing" (exits at once with ExitCode) or "chatty" (prints Lines lines first).
+	// "failing" (exits at once with ExitCode), "chatty" (prints Lines lines first)
+	// or "refused" (fails as when Windows refuses its network device, the first Refusals times, then obeys).
 	Behaviour string `json:"behaviour"`
 	Lines     int    `json:"lines"`
 	ExitCode  int    `json:"exit_code"`
+	Refusals  int    `json:"refusals"`
 }
 
 const (
 	shutDownNote = "shut-down-in-order"
 	chatterNote  = "all-lines-written"
+	// runsNote gets a dot at each start, because each one is a process of its own.
+	runsNote = "runs"
 )
 
 func actAsSingBox() int {
@@ -79,6 +85,14 @@ func actAsSingBox() int {
 			fmt.Fprintf(os.Stderr, "chatter %d of %d\n", i, a.Lines)
 		}
 		os.WriteFile(filepath.Join(notes, chatterNote), nil, 0644)
+	case "refused":
+		runs, _ := os.ReadFile(filepath.Join(notes, runsNote))
+		os.WriteFile(filepath.Join(notes, runsNote), append(runs, '.'), 0644)
+		if len(runs) < a.Refusals {
+			fmt.Fprintln(os.Stderr, "WARN[0010] inbound/tun[tun-in]: open interface take too much time to finish!")
+			fmt.Fprintln(os.Stderr, "FATAL[0015] start service: start inbound/tun[tun-in]: configure tun interface: Cannot create a file when that file already exists.")
+			return 1
+		}
 	}
 	fmt.Fprintln(os.Stderr, "\x1b[36mINFO\x1b[0m[0000] sing-box started (0.00s)")
 
@@ -522,47 +536,6 @@ func TestSupervisorTalksOnlyToThisMachine(t *testing.T) {
 	}
 }
 
-// A network device that stays plays the one that a sing-box ended by force leaves behind for a while.
-func TestLeftoverDeviceHoldsTheStartBack(t *testing.T) {
-	interfaces, err := net.Interfaces()
-	if err != nil || len(interfaces) == 0 {
-		t.Skipf("no network device to play the leftover one: %v", err)
-	}
-	device := interfaces[0].Name
-	s := newStage(t, act{Behaviour: "obedient"})
-	// The stand-in sing-box reads its act from the config, and the supervisor reads the TUN devices.
-	data, _ := json.Marshal(map[string]any{
-		"behaviour": "obedient",
-		"inbounds":  []map[string]string{{"type": "tun", "interface_name": device}},
-	})
-	if err := os.WriteFile(s.configPath(), data, 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	session := s.launch()
-	awaitLine(t, session, "network device "+device+" of an earlier sing-box is still there")
-	if log, _ := os.ReadFile(filepath.Join(s.dataDir, config.SingBoxLogDir, config.SingBoxLogFile)); !strings.Contains(string(log), "of an earlier sing-box is still there") {
-		t.Errorf("the note is not in the log file while the supervisor waits: %q", log)
-	}
-	session.Stop()
-	timeout := time.After(patience)
-	for {
-		select {
-		case event, open := <-session.Events():
-			switch {
-			case !open:
-				return
-			case event.Kind == MsgStarted:
-				t.Fatalf("sing-box was started while the device %s was still there", device)
-			case event.Kind == MsgError:
-				t.Fatalf("the supervisor reported an error: %s", event.Text)
-			}
-		case <-timeout:
-			t.Fatalf("the supervisor did not end within %v of the Stop", patience)
-		}
-	}
-}
-
 // A sing-box in the data folder of another go-sing is go-sing's, as the one that go-sing 1.1 left running in its old folder.
 func TestSingBoxOfAnotherGoSingIsEnded(t *testing.T) {
 	s := newStage(t, act{Behaviour: "obedient"})
@@ -636,4 +609,95 @@ func TestSingBoxOfAnotherGoSingIsEnded(t *testing.T) {
 	session.Stop()
 	await(t, session, MsgExited)
 	eventually(t, "sing-box should be gone", func() bool { return !alive(pid) })
+}
+
+// Windows refuses a network device for a while after a sing-box that had one was ended by force, as go-sing 1.1's Stop does.
+func TestSingBoxIsStartedAgainWhileWindowsRefusesItsDevice(t *testing.T) {
+	s := newStage(t, act{Behaviour: "refused", Refusals: 2})
+	session := s.launch()
+	var pids []string
+	var lines []string
+	timeout := time.After(patience)
+	for done := false; !done; {
+		select {
+		case event, open := <-session.Events():
+			switch {
+			case !open:
+				t.Fatalf("the session ended before sing-box was up; log so far: %q", lines)
+			case event.Kind == MsgStarted:
+				pids = append(pids, event.Text)
+			case event.Kind == MsgLog:
+				lines = append(lines, event.Text)
+				done = strings.Contains(event.Text, StartedLine)
+			default:
+				t.Fatalf("got the message %q %q before sing-box was up; log so far: %q", event.Kind, event.Text, lines)
+			}
+		case <-timeout:
+			t.Fatalf("sing-box was not up within %v; log so far: %q", patience, lines)
+		}
+	}
+	if len(pids) != 3 {
+		t.Errorf("sing-box was started %d times (%v), want three", len(pids), pids)
+	}
+	if notes := strings.Count(strings.Join(lines, "\n"), "it starts again in"); notes != 2 {
+		t.Errorf("the log says %d times that sing-box starts again, want twice: %q", notes, lines)
+	}
+	if log, _ := os.ReadFile(filepath.Join(s.dataDir, config.SingBoxLogDir, config.SingBoxLogFile)); strings.Count(string(log), "it starts again in") != 2 {
+		t.Errorf("the log file does not have both notes: %q", log)
+	}
+	session.Stop()
+	if exited, _ := await(t, session, MsgExited); exited.Text != "0" {
+		t.Errorf("sing-box's exit code is reported as %q, want 0", exited.Text)
+	}
+}
+
+func TestSingBoxThatWindowsKeepsRefusingIsReported(t *testing.T) {
+	s := newStage(t, act{Behaviour: "refused", Refusals: 1000})
+	session := s.launch()
+	exited, lines := await(t, session, MsgExited)
+	if exited.Text != "1" {
+		t.Errorf("sing-box's exit code is reported as %q, want 1", exited.Text)
+	}
+	if notes := strings.Count(strings.Join(lines, "\n"), "it starts again in"); notes < 2 {
+		t.Errorf("the log says %d times that sing-box starts again, want it to try a few times: %q", notes, lines)
+	}
+}
+
+func TestSingBoxThatFailsOtherwiseIsNotStartedAgain(t *testing.T) {
+	s := newStage(t, act{Behaviour: "failing", ExitCode: 1})
+	session := s.launch()
+	exited, lines := await(t, session, MsgExited)
+	if exited.Text != "1" {
+		t.Errorf("sing-box's exit code is reported as %q, want 1", exited.Text)
+	}
+	if runs := strings.Count(strings.Join(lines, "\n"), "no luck"); runs != 1 {
+		t.Errorf("sing-box ran %d times, want once: %q", runs, lines)
+	}
+}
+
+func TestHeldLogFileIsOpenedOnceFree(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "logs", "sing-box.log")
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	name, _ := windows.UTF16PtrFromString(path)
+	// As the cmd.exe of go-sing 1.1 holds the file that it sends sing-box's output to.
+	held, err := windows.CreateFile(name, windows.GENERIC_WRITE, windows.FILE_SHARE_READ, nil, windows.CREATE_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if logs, err := openLogFile(path); err == nil {
+		logs.Close()
+		windows.CloseHandle(held)
+		t.Fatal("the log file could be opened while it was held, so this test proves nothing")
+	}
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		windows.CloseHandle(held)
+	}()
+	logs, err := openLogFileWhenFree(path)
+	if err != nil {
+		t.Fatalf("the log file was not opened once it was free: %v", err)
+	}
+	logs.Close()
 }

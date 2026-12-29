@@ -69,24 +69,3 @@ func asStrictJSON(data []byte) []byte {
 	}
 	return strict
 }
-
-// TunDevices names the network devices that the TUN inbounds of a sing-box config
-// make; a device whose name the config leaves to sing-box is not among them.
-func TunDevices(data []byte) []string {
-	var document struct {
-		Inbounds []struct {
-			Type          string `json:"type"`
-			InterfaceName string `json:"interface_name"`
-		} `json:"inbounds"`
-	}
-	if json.Unmarshal(asStrictJSON(data), &document) != nil {
-		return nil
-	}
-	var names []string
-	for _, inbound := range document.Inbounds {
-		if inbound.Type == "tun" && inbound.InterfaceName != "" {
-			names = append(names, inbound.InterfaceName)
-		}
-	}
-	return names
-}
