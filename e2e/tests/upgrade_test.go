@@ -34,6 +34,8 @@ type upgrade struct {
 	byDefault string
 	pid11     uint32
 	stderr11  string
+	// archiveHits is how often the sing-box archive had been fetched when the newer go-sing started.
+	archiveHits int
 }
 
 func newUpgrade(t *testing.T, subscribed bool) *upgrade {
@@ -232,16 +234,13 @@ func (u *upgrade) upgrade() {
 	if err := placeFile(filepath.Join(binDir, goSingExe), filepath.Join(u.dir, goSingExe)); err != nil {
 		u.t.Fatal(err)
 	}
-	fetched := u.content.Hits(u.archive)
+	u.archiveHits = u.content.Hits(u.archive)
 	u.tunnelScenario.app = u.launch()
 	u.app.waitForStart("Start", true)
 
 	u.eventually("go-sing should look at its delivery config", 30*time.Second, func() (bool, string) {
 		return u.content.Hits("/delivery") > 0, "it has not asked for it"
 	})
-	// The installer and the default subscription both act on the delivery config as soon as it is in.
-	time.Sleep(scaled(3 * time.Second))
-
 	want := u.main
 	if want == "" {
 		want = u.byDefault
@@ -252,24 +251,16 @@ func (u *upgrade) upgrade() {
 			fmt.Sprintf("the URL field shows %q, app_config.json holds %+v, want the subscription %s and sing-box %s; config.json holds %.80q",
 				state.URL, saved, want, u.version, singBoxConfig)
 	})
-	if u.main != "" && u.content.Hits("/sub/default") > 0 {
-		u.t.Errorf("go-sing fetched the default subscription, although the user has one of their own")
-	}
-	if again := u.content.Hits(u.archive) - fetched; again > 0 {
-		u.t.Errorf("go-sing fetched sing-box %d times, although go-sing 1.1 had installed the version that the delivery config names", again)
-	}
-	if u.readData(singBoxExe) != string(realSingBox) {
-		u.t.Errorf("sing-box.exe is no longer the one that go-sing 1.1 installed")
-	}
 }
 
-// startAfterUpgrade presses Start and waits for the VPN: a user who has just put the new go-sing in place has no reason to press it again.
+// A user who has just put the new go-sing in place should not need a second try, so Start is pressed again only
+// after sing-box's known "Element not found" failure, as in the other tunnel tests.
 func (u *upgrade) startAfterUpgrade() {
 	u.t.Helper()
 	pressed := time.Now()
 	for try := 1; ; try++ {
-		reported := strings.Count(u.app.logs(), "Error starting VPN")
-		failures := u.deviceFailures()
+		logs := u.app.logs()
+		failures, ended := strings.Count(logs, deviceNotReady), sessionEndings(logs)
 		u.app.mustPress("start")
 		var state State
 		detail, ok := u.wait(150*time.Second, func() (bool, string) {
@@ -277,30 +268,49 @@ func (u *upgrade) startAfterUpgrade() {
 			if state, err = u.app.State(); err != nil {
 				return false, "go-sing does not answer: " + err.Error()
 			}
+			if sessionEndings(state.Logs) > ended {
+				return true, ""
+			}
 			start, stop := state.Button("start"), state.Button("stop")
-			running := start.Text == "Start" && !start.Enabled && stop.Enabled
-			gaveUp := start.Enabled && !stop.Enabled && strings.Count(state.Logs, "Error starting VPN") > reported
-			return running || gaveUp, fmt.Sprintf("Start reads %q and enabled=%v, Stop enabled=%v", start.Text, start.Enabled, stop.Enabled)
+			if start.Text != "Start" || start.Enabled || !stop.Enabled {
+				return false, fmt.Sprintf("Start reads %q and enabled=%v, Stop enabled=%v", start.Text, start.Enabled, stop.Enabled)
+			}
+			// go-sing shows sing-box as running when it has not said within 15 seconds that it started, so only traffic tells.
+			body, err := fetch("http://"+tunnelWeb+"/", scaled(5*time.Second))
+			if err != nil {
+				return false, "the window shows the VPN as running, but a request through it failed: " + err.Error()
+			}
+			return strings.HasPrefix(body, u.tunnel.Greeting), "the window shows the VPN as running, but the answer was " + body
 		})
 		if !ok {
-			u.t.Fatalf("the window should show the VPN as running or say why not: %s", detail)
+			u.t.Fatalf("traffic should flow through the VPN, or go-sing should say why not: %s", detail)
 		}
-		if state.Button("stop").Enabled {
-			u.note("the VPN was up %v after Start was pressed", time.Since(pressed).Round(time.Second))
+		if sessionEndings(state.Logs) == ended {
+			u.note("traffic flowed through the VPN %v after Start was pressed", time.Since(pressed).Round(time.Second))
+			waited := false
 			for _, line := range strings.Split(state.Logs, "\n") {
 				if strings.Contains(line, "network device "+tunInterface) {
 					u.note("go-sing's log: %s", strings.TrimSpace(line))
+					waited = true
 				}
+			}
+			if !waited {
+				u.note("go-sing did not have to wait for the network device %s", tunInterface)
 			}
 			return
 		}
 		if strings.Count(state.Logs, deviceNotReady) > failures && try < 3 {
 			u.note("sing-box ended by itself at try %d (%s), go-sing reported it, and Start is pressed again", try, deviceNotReady)
+			u.app.waitStopped()
 			continue
 		}
 		u.t.Fatalf("the first Start after the upgrade did not bring the VPN up; %s; go-sing's log ends:\n%s",
 			u.lingering(), indent(lastLines(state.Logs, 14)))
 	}
+}
+
+func sessionEndings(logs string) int {
+	return strings.Count(logs, "Error starting VPN") + strings.Count(logs, "VPN connection lost")
 }
 
 // lingering says whether the network device of a sing-box that was ended by force was still there, and for how long.
@@ -315,11 +325,32 @@ func (u *upgrade) lingering() string {
 	return fmt.Sprintf("the network device %s was still there 90 seconds later", tunInterface)
 }
 
-func (u *upgrade) stopAndCheck() {
+// The checks of what go-sing must never fetch come last, so that they cover the whole session.
+func (u *upgrade) finish() {
 	u.t.Helper()
 	u.app.mustPress("stop")
 	u.waitTunnelGone()
 	u.app.waitStopped()
+	if u.main != "" && u.content.Hits("/sub/default") > 0 {
+		u.t.Errorf("go-sing fetched the default subscription, although the user has one of their own")
+	}
+	if again := u.content.Hits(u.archive) - u.archiveHits; again > 0 {
+		u.t.Errorf("go-sing fetched sing-box %d times, although go-sing 1.1 had installed the version that the delivery config names", again)
+	}
+	if u.readData(singBoxExe) != string(realSingBox) {
+		u.t.Errorf("sing-box.exe is no longer the one that go-sing 1.1 installed")
+	}
+}
+
+// Windows gives the number of an ended process to a new one, so the parent must match too.
+func (u *upgrade) runs(process Process) bool {
+	u.t.Helper()
+	for _, running := range u.singBoxes() {
+		if running.PID == process.PID && running.Parent == process.Parent {
+			return true
+		}
+	}
+	return false
 }
 
 func TestUpgradeFrom11(t *testing.T) {
@@ -328,8 +359,7 @@ func TestUpgradeFrom11(t *testing.T) {
 		u.quit11()
 		u.upgrade()
 		u.startAfterUpgrade()
-		u.waitTrafficFlows()
-		u.stopAndCheck()
+		u.finish()
 	})
 	t.Run("right after the VPN was stopped in 1.1", func(t *testing.T) {
 		u := newUpgrade(t, true)
@@ -338,26 +368,24 @@ func TestUpgradeFrom11(t *testing.T) {
 		u.quit11()
 		u.upgrade()
 		u.startAfterUpgrade()
-		u.waitTrafficFlows()
-		u.stopAndCheck()
+		u.finish()
 	})
 	t.Run("with the VPN that 1.1 left running", func(t *testing.T) {
 		u := newUpgrade(t, true)
 		leftover := u.start11()
 		u.quit11()
-		if !processExists(leftover.PID) {
+		if !u.runs(leftover) {
 			t.Fatalf("the sing-box that go-sing 1.1 started (pid %d) should outlive it", leftover.PID)
 		}
 		u.waitTrafficFlows()
 		u.upgrade()
 		u.startAfterUpgrade()
-		if processExists(leftover.PID) {
+		if u.runs(leftover) {
 			t.Errorf("the sing-box that go-sing 1.1 left still runs (pid %d)", leftover.PID)
 		}
-		u.waitTrafficFlows()
-		if running := u.singBoxes(); len(running) != 1 || running[0].PID == leftover.PID || !running[0].Elevated {
-			t.Errorf("want one elevated sing-box that go-sing started, got %+v", running)
+		if running := u.singBoxes(); len(running) != 1 || !running[0].Elevated {
+			t.Errorf("want one elevated sing-box, the one that go-sing started, got %+v", running)
 		}
-		u.stopAndCheck()
+		u.finish()
 	})
 }

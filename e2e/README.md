@@ -148,12 +148,12 @@ the endpoint stands for something a user can do.
   request to shut down. When it is asked to shut down it also records that, which
   is how a test tells an orderly end from a kill. The tests about starting,
   stopping, closing and updating use it.
-- The real sing-box runs in `tunnel_test.go`, with a config shaped like the one
-  users get: a TUN device that takes over the routing table and the DNS. Its way
-  out is a SOCKS server inside the test program, behind which a web site and a
-  DNS server live at addresses reserved for documentation. A request can reach
-  them only by travelling through sing-box, which is how the tests know that the
-  VPN carries traffic.
+- The real sing-box runs in `tunnel_test.go` and `upgrade_test.go`, with a
+  config shaped like the one users get: a TUN device that takes over the routing
+  table and the DNS. Its way out is a SOCKS server inside the test program,
+  behind which a web site and a DNS server live at addresses reserved for
+  documentation. A request can reach them only by travelling through sing-box,
+  which is how the tests know that the VPN carries traffic.
 
   Each of these requests has a connection of its own, and the test program
   closes it before the web site does (`fetchFrom`). The order matters.
