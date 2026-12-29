@@ -47,6 +47,9 @@ func newUpgrade(t *testing.T, subscribed bool) *upgrade {
 	if _, gone := s.wait(90*time.Second, func() (bool, string) { return !tunnelDeviceExists(), "" }); !gone {
 		s.endRunOnSpoiledMachine("the network device "+tunInterface, false)
 	}
+	if body, err := fetch("http://"+tunnelWeb+"/", scaled(3*time.Second)); err == nil {
+		t.Fatalf("the address that should exist only behind the VPN answers without it: %q", body)
+	}
 	u := &upgrade{tunnelScenario: &tunnelScenario{scenario: s, tunnel: tunnel}}
 
 	folder := path.Dir(realArchivePath)
@@ -118,11 +121,17 @@ func (u *upgrade) run11() {
 		u.t.Fatal(err)
 	}
 	u.pid11 = pid
-	// go-sing 1.1 notes the version only once it has unpacked sing-box.exe.
+	// go-sing 1.1 notes the version as soon as it has the delivery config, before the download,
+	// and deletes the archive once it has unpacked sing-box.exe from it.
 	u.eventually("go-sing 1.1 should install sing-box and note its version", 120*time.Second, func() (bool, string) {
 		u.alive11()
 		saved := u.savedAppConfig()
-		return saved.CurrentSingBoxVersion == u.version, fmt.Sprintf("app_config.json holds %+v", saved)
+		info, err := os.Stat(filepath.Join(u.dataDir, singBoxExe))
+		unpacked := err == nil && info.Size() == int64(len(realSingBox))
+		_, err = os.Stat(filepath.Join(u.dataDir, "sing-box.zip"))
+		archiveLeft := err == nil
+		return saved.CurrentSingBoxVersion == u.version && unpacked && !archiveLeft,
+			fmt.Sprintf("app_config.json holds %+v; sing-box.exe unpacked: %v; sing-box.zip still there: %v", saved, unpacked, archiveLeft)
 	})
 	if u.readData(singBoxExe) != string(realSingBox) {
 		u.t.Fatalf("the sing-box.exe that go-sing 1.1 installed is not the one in the archive")
@@ -227,28 +236,25 @@ func (u *upgrade) upgrade() {
 	u.tunnelScenario.app = u.launch()
 	u.app.waitForStart("Start", true)
 
+	u.eventually("go-sing should look at its delivery config", 30*time.Second, func() (bool, string) {
+		return u.content.Hits("/delivery") > 0, "it has not asked for it"
+	})
+	// The installer and the default subscription both act on the delivery config as soon as it is in.
+	time.Sleep(scaled(3 * time.Second))
+
 	want := u.main
 	if want == "" {
 		want = u.byDefault
 	}
-	u.app.waitForState("the URL field should show the subscription", 30*time.Second, func(state State) (bool, string) {
-		return state.URL == want, fmt.Sprintf("it shows %q, want %q", state.URL, want)
+	u.app.waitForState("go-sing should keep to the subscription", 30*time.Second, func(state State) (bool, string) {
+		saved, singBoxConfig := u.savedAppConfig(), u.readData("config.json")
+		return state.URL == want && saved.SubscriptionURL == want && saved.CurrentSingBoxVersion == u.version && singBoxConfig == u.tunnel.SingBoxConfig(),
+			fmt.Sprintf("the URL field shows %q, app_config.json holds %+v, want the subscription %s and sing-box %s; config.json holds %.80q",
+				state.URL, saved, want, u.version, singBoxConfig)
 	})
-	if saved := u.savedAppConfig(); saved.SubscriptionURL != want || saved.CurrentSingBoxVersion != u.version {
-		u.t.Errorf("app_config.json holds %+v, want the subscription %s and sing-box %s", saved, want, u.version)
-	}
 	if u.main != "" && u.content.Hits("/sub/default") > 0 {
 		u.t.Errorf("go-sing fetched the default subscription, although the user has one of their own")
 	}
-	if u.readData("config.json") != u.tunnel.SingBoxConfig() {
-		u.t.Errorf("config.json is not the subscription's config: %.80q", u.readData("config.json"))
-	}
-
-	u.eventually("go-sing should look at its delivery config", 30*time.Second, func() (bool, string) {
-		return u.content.Hits("/delivery") > 0, "it has not asked for it"
-	})
-	// The installer decides as soon as the delivery config is in whether it fetches sing-box.
-	time.Sleep(scaled(3 * time.Second))
 	if again := u.content.Hits(u.archive) - fetched; again > 0 {
 		u.t.Errorf("go-sing fetched sing-box %d times, although go-sing 1.1 had installed the version that the delivery config names", again)
 	}
@@ -281,6 +287,11 @@ func (u *upgrade) startAfterUpgrade() {
 		}
 		if state.Button("stop").Enabled {
 			u.note("the VPN was up %v after Start was pressed", time.Since(pressed).Round(time.Second))
+			for _, line := range strings.Split(state.Logs, "\n") {
+				if strings.Contains(line, "network device "+tunInterface) {
+					u.note("go-sing's log: %s", strings.TrimSpace(line))
+				}
+			}
 			return
 		}
 		if strings.Count(state.Logs, deviceNotReady) > failures && try < 3 {
@@ -334,9 +345,10 @@ func TestUpgradeFrom11(t *testing.T) {
 		u := newUpgrade(t, true)
 		leftover := u.start11()
 		u.quit11()
-		if body, err := fetch("http://"+tunnelWeb+"/", scaled(5*time.Second)); err != nil || !strings.HasPrefix(body, u.tunnel.Greeting) {
-			t.Fatalf("the VPN should outlive go-sing 1.1 as it does: %q, %v", body, err)
+		if !processExists(leftover.PID) {
+			t.Fatalf("the sing-box that go-sing 1.1 started (pid %d) should outlive it", leftover.PID)
 		}
+		u.waitTrafficFlows()
 		u.upgrade()
 		u.startAfterUpgrade()
 		if processExists(leftover.PID) {
