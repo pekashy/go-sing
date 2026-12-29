@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"fmt"
+	"go-sing/internal/appversion"
 	"net"
 	"os"
 	"path/filepath"
@@ -21,7 +22,10 @@ func TestFirstRunSetsEverythingUp(t *testing.T) {
 	s.serveSubscription("default", config)
 
 	app := s.launch()
-	app.waitWindow(true, 30*time.Second)
+	window := app.waitWindow(true, 30*time.Second)
+	if want := windowTitle + " (v" + appversion.Number + ")"; window.Title != want {
+		t.Errorf("the window's title is %q, want %q", window.Title, want)
+	}
 	s.waitInstalled(fakebox, "sing-box should be downloaded and unpacked")
 	s.eventually("config.json should hold the subscription's config", 30*time.Second, func() (bool, string) {
 		return s.readData("config.json") == config, fmt.Sprintf("it holds %.80q", s.readData("config.json"))

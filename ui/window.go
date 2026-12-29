@@ -2,6 +2,7 @@ package ui
 
 import (
 	"go-sing/config"
+	"go-sing/internal/appversion"
 	"go-sing/vpn"
 
 	"fyne.io/fyne/v2"
@@ -15,7 +16,7 @@ func (a *App) setupUI() {
 	a.fyneApp.SetIcon(a.icon)
 	a.fyneApp.Lifecycle().SetOnStopped(func() { a.closing.Store(true) })
 
-	a.window = a.fyneApp.NewWindow("Go Sing VPN Client (v1.1)")
+	a.window = a.fyneApp.NewWindow("Go Sing VPN Client (v" + appversion.Number + ")")
 	a.window.Resize(fyne.NewSize(800, 600))
 
 	a.createComponents()
