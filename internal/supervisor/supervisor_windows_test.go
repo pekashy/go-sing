@@ -27,6 +27,10 @@ import (
 // name sing-box.exe) a sing-box that behaves as its config file says.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == Command {
+		// The go-sing.exe that a test starts lies in a folder of that test's, beside the others that it makes.
+		if exe, err := os.Executable(); err == nil {
+			strayRoot = filepath.Dir(filepath.Dir(exe))
+		}
 		os.Exit(Main(os.Args[2:]))
 	}
 	if exe, err := os.Executable(); err == nil && strings.EqualFold(filepath.Base(exe), config.SingBoxExeName) {
@@ -599,6 +603,13 @@ func TestSingBoxOfAnotherGoSingIsEnded(t *testing.T) {
 	elsewhere := t.TempDir()
 	goSings := startSingBoxIn(filepath.Join(elsewhere, "old go-sing", config.GoSingDataDir))
 	unrelated := startSingBoxIn(filepath.Join(elsewhere, "tools"))
+	outside, err := os.MkdirTemp("", "go-sing-of-this-machine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(outside) })
+	// Stands for the VPN of the machine that the tests run on.
+	machines := startSingBoxIn(filepath.Join(outside, config.GoSingDataDir))
 
 	listed := map[int]bool{}
 	for _, running := range GoSingSingBoxes(s.singBox()) {
@@ -618,6 +629,9 @@ func TestSingBoxOfAnotherGoSingIsEnded(t *testing.T) {
 	}
 	if !alive(unrelated.Process.Pid) {
 		t.Errorf("a sing-box in no go-sing's folder was ended")
+	}
+	if !alive(machines.Process.Pid) {
+		t.Errorf("the test ended a go-sing's sing-box outside its own folders")
 	}
 	session.Stop()
 	await(t, session, MsgExited)

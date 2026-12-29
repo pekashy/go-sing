@@ -121,6 +121,10 @@ func endStrays(exe string) []Running {
 	return ended
 }
 
+// strayRoot keeps endStrays inside one folder when it is set: the supervisor's tests set it to their own, so that they
+// cannot end the VPN of the machine that they run on.
+var strayRoot string
+
 // GoSingSingBoxes serves go-sing's window, which shows the VPN as stopped while one of these may carry all traffic.
 func GoSingSingBoxes(exe string) []Running {
 	var found []Running
@@ -148,11 +152,33 @@ func eachGoSingSingBox(exe string, rights uint32, visit func(windows.Handle, Run
 		if err != nil {
 			continue
 		}
-		if path, ok := startedByGoSing(process, ours); ok {
+		if path, ok := startedByGoSing(process, ours); ok && within(path, strayRoot) {
 			visit(process, Running{PID: entry.ProcessID, Path: path})
 		}
 		windows.CloseHandle(process)
 	}
+}
+
+func within(path, root string) bool {
+	if root == "" {
+		return true
+	}
+	rel, err := filepath.Rel(longPath(root), longPath(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// longPath spells out short names, by which the temporary folder can go.
+func longPath(path string) string {
+	short, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return path
+	}
+	long := make([]uint16, windows.MAX_LONG_PATH)
+	n, err := windows.GetLongPathName(short, &long[0], uint32(len(long)))
+	if err != nil || n == 0 || int(n) > len(long) {
+		return path
+	}
+	return windows.UTF16ToString(long[:n])
 }
 
 func startedByGoSing(process windows.Handle, ours os.FileInfo) (string, bool) {
