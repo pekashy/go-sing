@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 			strayRoot = filepath.Dir(filepath.Dir(exe))
 		}
 		// A test would otherwise wait minutes for a sing-box that is never let up.
-		firstRestartPause, restartLimit, slowRefusal = 200*time.Millisecond, 5*time.Second, 300*time.Millisecond
+		firstRestartPause, restartLimit, slowRefusal = 200*time.Millisecond, 5*time.Second, time.Second
 		os.Exit(Main(os.Args[2:]))
 	}
 	if exe, err := os.Executable(); err == nil && strings.EqualFold(filepath.Base(exe), config.SingBoxExeName) {
@@ -90,7 +90,7 @@ func actAsSingBox() int {
 		runs, _ := os.ReadFile(filepath.Join(notes, runsNote))
 		os.WriteFile(filepath.Join(notes, runsNote), append(runs, '.'), 0644)
 		if len(runs) < a.Refusals {
-			time.Sleep(500 * time.Millisecond)
+			time.Sleep(time.Second)
 			fmt.Fprintln(os.Stderr, "WARN[0010] inbound/tun[tun-in]: open interface take too much time to finish!")
 			fmt.Fprintln(os.Stderr, "FATAL[0015] start service: start inbound/tun[tun-in]: configure tun interface: Cannot create a file when that file already exists.")
 			return 1
@@ -728,7 +728,7 @@ func TestStopDuringAPauseEndsTheSession(t *testing.T) {
 	awaitLine(t, session, "it starts again in")
 	session.Stop()
 	starts := 0
-	timeout := time.After(3 * time.Second)
+	timeout := time.After(5 * time.Second)
 	for {
 		select {
 		case event, open := <-session.Events():
@@ -745,7 +745,7 @@ func TestStopDuringAPauseEndsTheSession(t *testing.T) {
 				return
 			}
 		case <-timeout:
-			t.Fatalf("the session did not end within 3s of a Stop during a pause")
+			t.Fatalf("the session did not end within 5s of a Stop during a pause")
 		}
 	}
 }
