@@ -91,15 +91,6 @@ func (ts *tunnelScenario) waitTrafficFlows() {
 // sing-box does not wait for Windows to finish the network device that it has just made, and ends when it sets the device up too early.
 const deviceNotReady = "configure tun interface: Element not found"
 
-func (ts *tunnelScenario) deviceFailures() int {
-	ts.t.Helper()
-	state, err := ts.app.State()
-	if err != nil {
-		ts.t.Fatalf("go-sing does not answer: %v", err)
-	}
-	return strings.Count(state.Logs, deviceNotReady)
-}
-
 func (ts *tunnelScenario) start() {
 	ts.t.Helper()
 	ts.startBy(func() { ts.app.mustPress("start") })
@@ -108,18 +99,22 @@ func (ts *tunnelScenario) start() {
 func (ts *tunnelScenario) startBy(press func()) {
 	ts.t.Helper()
 	for try := 1; ; try++ {
-		failures := ts.deviceFailures()
+		logs := ts.app.logs()
+		failures, ended := strings.Count(logs, deviceNotReady), sessionEndings(logs)
 		press()
 		// go-sing starts sing-box again for up to 90 seconds while Windows refuses it a network device.
-		state := ts.app.waitForState("the window should show the VPN as running", 150*time.Second, func(state State) (bool, string) {
+		state := ts.app.waitForState("the window should show the VPN as running, or go-sing should say why not", 150*time.Second, func(state State) (bool, string) {
 			start, stop := state.Button("start"), state.Button("stop")
 			running := start.Text == "Start" && !start.Enabled && stop.Enabled
-			gaveUp := start.Enabled && !stop.Enabled && strings.Count(state.Logs, deviceNotReady) > failures &&
-				strings.Contains(state.Logs[strings.LastIndex(state.Logs, deviceNotReady):], "Error starting VPN")
-			return running || gaveUp, fmt.Sprintf("Start reads %q and enabled=%v, Stop enabled=%v", start.Text, start.Enabled, stop.Enabled)
+			failed := start.Enabled && !stop.Enabled && sessionEndings(state.Logs) > ended
+			return running || failed, fmt.Sprintf("Start reads %q and enabled=%v, Stop enabled=%v", start.Text, start.Enabled, stop.Enabled)
 		})
 		if state.Button("stop").Enabled {
 			return
+		}
+		if strings.Count(state.Logs, deviceNotReady) == failures ||
+			!strings.Contains(state.Logs[strings.LastIndex(state.Logs, deviceNotReady):], "Error starting VPN") {
+			ts.t.Fatalf("go-sing did not bring the VPN up; its log ends:\n%s", indent(lastLines(state.Logs, 14)))
 		}
 		if try == 3 {
 			ts.t.Fatalf("sing-box ended by itself at each of %d tries: %s", try, deviceNotReady)
