@@ -59,8 +59,7 @@ func (a *App) SetVPNController(vpnController *vpn.Controller) {
 func (a *App) Run(calls <-chan struct{}, letNextStart func()) {
 	a.letNextStart = letNextStart
 	a.setupUI()
-	go a.vpnController.ReportLeftovers()
-	go a.vpnController.KeepSingBoxInstalled()
+	go a.vpnController.LookAfterSingBox()
 	go a.watchConfigFile()
 	go func() {
 		for range calls {

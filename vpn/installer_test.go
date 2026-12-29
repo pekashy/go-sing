@@ -185,11 +185,15 @@ func newInstallerRig(t *testing.T, installed []byte, version string) *rig {
 }
 
 func (r *rig) runInstaller() {
-	r.t.Helper()
+	r.runInBackground(r.controller.KeepSingBoxInstalled)
+}
+
+// runInBackground runs work as go-sing does, until the test ends.
+func (r *rig) runInBackground(work func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		r.controller.KeepSingBoxInstalled()
+		work()
 	}()
 	r.t.Cleanup(func() {
 		r.controller.cancel()
