@@ -190,7 +190,11 @@ and Stop buttons the test does what they do: an elevated `cmd.exe` that runs
 sing-box and writes its output into `logs\sing-box.log`, and an elevated
 `taskkill /F`. So a user can come to the new go-sing with a sing-box that 1.1
 ended by force a moment ago, or with one that still runs from go-sing's folder,
-because 1.1's Quit in the tray menu leaves it running.
+because 1.1's Quit in the tray menu leaves it running. The test also starts the
+new go-sing from a folder of its own while 1.1's sing-box still runs from the
+old one, and as `go-sing (1).exe`, the name a browser gives a second download,
+next to a 1.1 that still runs: there the new go-sing must refuse to run, in a
+box of its own, which the test finds and closes.
 
 ## Options
 

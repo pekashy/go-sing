@@ -325,12 +325,17 @@ func (u *upgrade) lingering() string {
 	return fmt.Sprintf("the network device %s was still there 90 seconds later", tunInterface)
 }
 
-// The checks of what go-sing must never fetch come last, so that they cover the whole session.
-func (u *upgrade) finish() {
+func (u *upgrade) stop() {
 	u.t.Helper()
 	u.app.mustPress("stop")
 	u.waitTunnelGone()
 	u.app.waitStopped()
+}
+
+// The checks of what go-sing must never fetch come last, so that they cover the whole session.
+func (u *upgrade) finish() {
+	u.t.Helper()
+	u.stop()
 	if u.main != "" && u.content.Hits("/sub/default") > 0 {
 		u.t.Errorf("go-sing fetched the default subscription, although the user has one of their own")
 	}
@@ -345,12 +350,107 @@ func (u *upgrade) finish() {
 // Windows gives the number of an ended process to a new one, so the parent must match too.
 func (u *upgrade) runs(process Process) bool {
 	u.t.Helper()
-	for _, running := range u.singBoxes() {
+	for _, running := range processesAt(u.t, process.Path) {
 		if running.PID == process.PID && running.Parent == process.Parent {
 			return true
 		}
 	}
 	return false
+}
+
+// waitLeftoverNoted waits until go-sing says, as it starts, that the sing-box of an earlier go-sing still runs.
+func (u *upgrade) waitLeftoverNoted(leftover Process) {
+	u.t.Helper()
+	detail, ok := u.wait(30*time.Second, func() (bool, string) {
+		logs := u.app.logs()
+		for _, line := range strings.Split(logs, "\n") {
+			if strings.Contains(line, "earlier go-sing started is still running") && strings.Contains(line, fmt.Sprintf("(pid %d)", leftover.PID)) {
+				return true, ""
+			}
+		}
+		return false, "its log says:\n" + indent(lastLines(logs, 10))
+	})
+	// What Start then does with that sing-box is worth seeing all the same.
+	if !ok {
+		u.t.Errorf("go-sing should say that the sing-box of go-sing 1.1 (pid %d) still runs: %s", leftover.PID, detail)
+	}
+}
+
+// elsewhere starts the newer go-sing from a folder of its own, as a user who runs it from the downloads folder does.
+func (u *upgrade) elsewhere() {
+	u.t.Helper()
+	u.dir = filepath.Join(u.home, "Downloads")
+	u.dataDir = filepath.Join(u.dir, dataDirName)
+	if err := os.MkdirAll(u.dir, 0755); err != nil {
+		u.t.Fatal(err)
+	}
+	for _, name := range []string{goSingExe, "opengl32.dll", "libgallium_wgl.dll"} {
+		if err := placeFile(filepath.Join(binDir, name), filepath.Join(u.dir, name)); err != nil {
+			u.t.Fatal(err)
+		}
+	}
+	u.tunnelScenario.app = u.launch()
+	u.app.waitForStart("Start", true)
+	u.app.waitForState("go-sing should take the default subscription", 30*time.Second, func(state State) (bool, string) {
+		singBoxConfig := u.readData("config.json")
+		return state.URL == u.byDefault && singBoxConfig == u.tunnel.SingBoxConfig(),
+			fmt.Sprintf("the URL field shows %q, want %q; config.json holds %.80q", state.URL, u.byDefault, singBoxConfig)
+	})
+}
+
+// besideOlder starts the newer go-sing next to a go-sing 1.1 that still runs, as a browser saves a second download.
+func (u *upgrade) besideOlder() {
+	u.t.Helper()
+	exe := filepath.Join(u.dir, "go-sing (1).exe")
+	if err := placeFile(filepath.Join(binDir, goSingExe), exe); err != nil {
+		u.t.Fatal(err)
+	}
+	stderr := filepath.Join(u.home, "go-sing (1).stderr.log")
+	pid, err := user.Spawn(SpawnRequest{
+		Exe:    exe,
+		Dir:    u.dir,
+		Env:    map[string]string{"GO_SING_DELIVERY_URL": u.deliveryURL, "GALLIUM_DRIVER": "llvmpipe"},
+		Stderr: stderr,
+	})
+	if err != nil {
+		u.t.Fatal(err)
+	}
+	// The cleanup between tests ends only processes named go-sing.exe, and this one would hold go-sing's lock for all that follow.
+	u.t.Cleanup(func() { user.Kill(pid) })
+
+	var box Window
+	u.eventually("go-sing should ask, in a box of its own, for the older go-sing to be quit", 30*time.Second, func() (bool, string) {
+		windows, err := user.Windows()
+		if err != nil {
+			return false, err.Error()
+		}
+		for _, window := range windows {
+			if window.PID == pid && window.Class == "#32770" && window.Title == "go-sing" && window.Visible {
+				box = window
+				return true, ""
+			}
+		}
+		return false, "it shows no such box"
+	})
+	u.picture()
+	if said, _ := os.ReadFile(stderr); !strings.Contains(string(said), "An older go-sing is still running") {
+		u.t.Errorf("go-sing's standard error does not say why it does not run: %q", said)
+	}
+	if running := u.singBoxes(); len(running) > 0 {
+		u.t.Errorf("a sing-box runs although go-sing should not have started: %+v", running)
+	}
+	u.alive11()
+	if err := user.CloseWindow(box.Handle); err != nil {
+		u.t.Fatal(err)
+	}
+	result, err := user.Wait(pid, scaled(15*time.Second))
+	if err != nil {
+		u.t.Fatalf("go-sing should end once its box is closed: %v", err)
+	}
+	if result.Code != 1 {
+		u.t.Errorf("go-sing ended with code %d, want 1", result.Code)
+	}
+	u.alive11()
 }
 
 func TestUpgradeFrom11(t *testing.T) {
@@ -379,6 +479,7 @@ func TestUpgradeFrom11(t *testing.T) {
 		}
 		u.waitTrafficFlows()
 		u.upgrade()
+		u.waitLeftoverNoted(leftover)
 		u.startAfterUpgrade()
 		if u.runs(leftover) {
 			t.Errorf("the sing-box that go-sing 1.1 left still runs (pid %d)", leftover.PID)
@@ -387,5 +488,26 @@ func TestUpgradeFrom11(t *testing.T) {
 			t.Errorf("want one elevated sing-box, the one that go-sing started, got %+v", running)
 		}
 		u.finish()
+	})
+	t.Run("from another folder, with the VPN that 1.1 left running", func(t *testing.T) {
+		u := newUpgrade(t, true)
+		leftover := u.start11()
+		u.quit11()
+		u.waitTrafficFlows()
+		u.elsewhere()
+		u.waitLeftoverNoted(leftover)
+		u.startAfterUpgrade()
+		if u.runs(leftover) {
+			t.Errorf("the sing-box that go-sing 1.1 left in its folder still runs (pid %d)", leftover.PID)
+		}
+		if running := u.singBoxes(); len(running) != 1 || !running[0].Elevated {
+			t.Errorf("want one elevated sing-box, the one that go-sing started from its own folder, got %+v", running)
+		}
+		u.stop()
+	})
+	t.Run("while 1.1 still runs", func(t *testing.T) {
+		u := newUpgrade(t, true)
+		u.besideOlder()
+		u.quit11()
 	})
 }
