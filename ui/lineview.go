@@ -14,9 +14,10 @@ import (
 
 var monospace = fyne.TextStyle{Monospace: true}
 
-// lineView shows lines as one code block of a RichText would, to the pixel, but holds
-// objects only for the rows in sight of its scroll: a RichText lays out and paints all of
-// its rows at every change, which kept a processor core busy with a full log.
+// lineView shows lines as one code block of a RichText would, to the pixel wherever a row
+// has room for a character, but holds objects only for the rows in sight of its scroll: a
+// RichText lays out and paints all of its rows at every change, which kept a processor
+// core busy with a full log.
 type lineView struct {
 	widget.BaseWidget
 	scroll *container.Scroll
@@ -27,8 +28,10 @@ type lineView struct {
 	wrapped   map[string][]string
 	width     float32
 	textSize  float32
+	font      string
 	rowHeight float32
 	charWidth float32
+	asWide    map[rune]bool
 	color     color.Color
 
 	shown   []*canvas.Text
@@ -66,11 +69,15 @@ func (v *lineView) CreateRenderer() fyne.WidgetRenderer {
 func (v *lineView) wrapLines() {
 	th := v.Theme()
 	width := v.Size().Width - 2*th.Size(theme.SizeNameInnerPadding)
-	if textSize := th.Size(theme.SizeNameText); width != v.width || textSize != v.textSize {
-		if textSize != v.textSize {
-			v.shown = nil
+	textSize, font := th.Size(theme.SizeNameText), ""
+	if resource := th.Font(monospace); resource != nil {
+		font = resource.Name()
+	}
+	if width != v.width || textSize != v.textSize || font != v.font {
+		if textSize != v.textSize || font != v.font {
+			v.shown, v.asWide = nil, nil
 		}
-		v.width, v.textSize = width, textSize
+		v.width, v.textSize, v.font = width, textSize, font
 		m := fyne.MeasureText("M", textSize, monospace)
 		v.rowHeight, v.charWidth = m.Height, m.Width
 		v.wrapped = nil
@@ -97,15 +104,30 @@ func (v *lineView) wrapLines() {
 func (v *lineView) measurer(line string) func([]rune) float32 {
 	measure := func(text []rune) float32 { return fyne.MeasureText(string(text), v.textSize, monospace).Width }
 	for _, r := range line {
-		if r < ' ' || r > '~' {
+		if !v.asWideAsM(r, measure) {
 			return measure
 		}
 	}
-	// Where printable ASCII is as wide as so many "M"s, so is every part of it.
+	// Counting is exact where every character is as wide as "M" and none is kerned, as in a monospaced font; the width of the whole line checks for kerning.
 	if measure([]rune(line)) != float32(len(line))*v.charWidth {
 		return measure
 	}
 	return func(text []rune) float32 { return float32(len(text)) * v.charWidth }
+}
+
+func (v *lineView) asWideAsM(r rune, measure func([]rune) float32) bool {
+	if r < ' ' || r > '~' {
+		return false
+	}
+	wide, known := v.asWide[r]
+	if !known {
+		if v.asWide == nil {
+			v.asWide = make(map[rune]bool)
+		}
+		wide = measure([]rune{r}) == v.charWidth
+		v.asWide[r] = wide
+	}
+	return wide
 }
 
 func (v *lineView) showRowsInSight() {

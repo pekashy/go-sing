@@ -24,6 +24,8 @@ func viewLines() []string {
 		"{",
 		"  \"log\": {\"level\": \"info\"}",
 		"}",
+		"one line that holds\nanother",
+		"a line that ends in a carriage return\r",
 	}
 	for i := 0; i < 150; i++ {
 		switch i % 5 {
@@ -58,6 +60,20 @@ func (l largerText) Size(name fyne.ThemeSizeName) float32 {
 		return 1.5 * l.Theme.Size(name)
 	}
 	return l.Theme.Size(name)
+}
+
+// otherFont is a theme that draws code in the other one of the default theme's two fonts, at the same size.
+type otherFont struct{ fyne.Theme }
+
+func (o otherFont) Font(style fyne.TextStyle) fyne.Resource {
+	if !style.Monospace {
+		return o.Theme.Font(style)
+	}
+	monospaced, proportional := theme.DefaultTheme().Font(style), theme.DefaultTheme().Font(fyne.TextStyle{})
+	if o.Theme.Font(style) == monospaced {
+		return proportional
+	}
+	return monospaced
 }
 
 // otherColour is a theme whose text has another colour, as when Windows turns to dark mode.
@@ -106,12 +122,20 @@ func lineViewLooksLikeOneCodeBlock(t *testing.T) {
 	scrolls := []*container.Scroll{view.scroll, blockScroll}
 
 	show := func(lines []string) {
+		viewSize, blockSize := view.MinSize(), block.MinSize()
 		view.setLines(lines)
-		block.Segments = []widget.RichTextSegment{&widget.TextSegment{Style: widget.RichTextStyleCodeBlock, Text: strings.Join(lines, "\n")}}
+		// go-sing showed no lines as a RichText without segments.
+		block.Segments = nil
+		if len(lines) > 0 {
+			block.Segments = []widget.RichTextSegment{&widget.TextSegment{Style: widget.RichTextStyleCodeBlock, Text: strings.Join(lines, "\n")}}
+		}
 		block.Refresh()
-		// The test's canvas does not lay out again by itself, as a window does when a size changes.
-		for _, scroll := range scrolls {
-			scroll.Refresh()
+		// A window lays out again when a smallest size has changed, which the test's canvas does not do by itself.
+		if view.MinSize() != viewSize {
+			view.scroll.Refresh()
+		}
+		if block.MinSize() != blockSize {
+			blockScroll.Refresh()
 		}
 	}
 	compare := func(what string) {
@@ -161,6 +185,8 @@ func lineViewLooksLikeOneCodeBlock(t *testing.T) {
 		scrollTo(offset)
 		compare(fmt.Sprintf("scrolled to %v", offset))
 	}
+	show(append(lines[1:], lines[0]))
+	compare("with the same rows of other lines")
 	for _, scroll := range scrolls {
 		scroll.ScrollToBottom()
 	}
@@ -173,6 +199,11 @@ func lineViewLooksLikeOneCodeBlock(t *testing.T) {
 	compare("narrower and taller")
 	resize(fyne.NewSize(640, 300))
 	compare("wider and lower")
+	// Far enough from the end that the scroll stays where it is when the window grows.
+	scrollTo(500)
+	compare("scrolled up in the lower window")
+	resize(fyne.NewSize(640, 700))
+	compare("only taller")
 	show(append(lines[40:], "[sing-box LOG] one more line"))
 	compare("once the oldest lines have gone")
 	scrollTo(0)
@@ -185,8 +216,12 @@ func lineViewLooksLikeOneCodeBlock(t *testing.T) {
 	compare("once the text has become larger")
 	test.ApplyTheme(t, otherColour{fyne.CurrentApp().Settings().Theme()})
 	compare("once the text has another colour")
+	test.ApplyTheme(t, otherFont{fyne.CurrentApp().Settings().Theme()})
+	compare("once code is drawn in the other font")
 	show([]string{""})
 	compare("with an empty line")
+	show(nil)
+	compare("with no lines")
 }
 
 func TestLineViewWrapsAsTheToolkitDoes(t *testing.T) {
@@ -195,11 +230,33 @@ func TestLineViewWrapsAsTheToolkitDoes(t *testing.T) {
 
 func lineViewWrapsAsTheToolkitDoes(t *testing.T) {
 	random := rand.New(rand.NewPCG(1, 2))
-	// Pairs that kerning or ligatures would draw narrower or wider than two characters.
-	words := []string{"a", "word", "inbound/tun[tun-in]:", "172.19.0.1:58431", "кириллица", "\t", " ", "",
+	// Among them are words that kerning or ligatures could draw narrower or wider than their characters one by one.
+	words := []string{"a", "word", "inbound/tun[tun-in]:", "172.19.0.1:58431", "кириллица", "\t", " ", "", "\n", "\r",
 		"awordthatistoolongforthewidthofthewindowandhastobebrokensomewhereinthemiddle", "{\"type\":", "\"vless\"},",
 		"AV", "To", "fi", "ffl", "->", "=>", "!=", "==", "www", "...", "/*", "</", "iiiiii", "WWWWWW", "~`^_|"}
 	pad := theme.InnerPadding()
+	viewOf := func(line string, width float32) *lineView {
+		view := newLineView()
+		view.Resize(fyne.NewSize(width+2*pad, 100))
+		view.setLines([]string{line})
+		return view
+	}
+	check := func(view *lineView, width float32) {
+		t.Helper()
+		block := widget.NewRichText(&widget.TextSegment{Style: widget.RichTextStyleCodeBlock, Text: view.String()})
+		block.Wrapping = fyne.TextWrapWord
+		block.Resize(fyne.NewSize(width+2*pad, 100))
+		var want []string
+		for _, object := range test.WidgetRenderer(block).Objects() {
+			want = append(want, object.(*canvas.Text).Text)
+		}
+		if got := view.rows; strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+			t.Fatalf("%q at a width of %v becomes the rows %q, want %q", view.String(), width, got, want)
+		}
+	}
+	// In the proportional font this line is as wide as 30 "M"s, though its parts are not as wide as theirs.
+	wide := " " + strings.Repeat("W", 29)
+	check(viewOf(wide, 89), 89)
 	for i := 0; i < 400; i++ {
 		var line strings.Builder
 		for n := random.IntN(30); n > 0; n-- {
@@ -207,18 +264,11 @@ func lineViewWrapsAsTheToolkitDoes(t *testing.T) {
 			line.WriteString(strings.Repeat(" ", random.IntN(3)))
 		}
 		width := float32(20 + random.IntN(600))
-		block := widget.NewRichText(&widget.TextSegment{Style: widget.RichTextStyleCodeBlock, Text: line.String()})
-		block.Wrapping = fyne.TextWrapWord
-		block.Resize(fyne.NewSize(width+2*pad, 100))
-		var want []string
-		for _, object := range test.WidgetRenderer(block).Objects() {
-			want = append(want, object.(*canvas.Text).Text)
-		}
-		view := newLineView()
-		view.Resize(fyne.NewSize(width+2*pad, 100))
-		view.setLines([]string{line.String()})
-		if got := view.rows; strings.Join(got, "\x00") != strings.Join(want, "\x00") {
-			t.Fatalf("%q at a width of %v becomes the rows %q, want %q", line.String(), width, got, want)
-		}
+		check(viewOf(line.String(), width), width)
 	}
+	// What a view knows of its characters' widths must not outlast their font.
+	view := viewOf(wide, 89)
+	test.ApplyTheme(t, otherFont{fyne.CurrentApp().Settings().Theme()})
+	view.Refresh()
+	check(view, 89)
 }
