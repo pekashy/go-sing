@@ -112,7 +112,8 @@ func (ts *tunnelScenario) startBy(press func()) {
 		if state.Button("stop").Enabled {
 			return
 		}
-		if strings.Count(state.Logs, deviceNotReady) == failures ||
+		// The log view keeps only its newest lines, so older failures can drop out of the count.
+		if strings.Count(state.Logs, deviceNotReady) <= failures ||
 			!strings.Contains(state.Logs[strings.LastIndex(state.Logs, deviceNotReady):], "Error starting VPN") {
 			ts.t.Fatalf("go-sing did not bring the VPN up; its log ends:\n%s", indent(lastLines(state.Logs, 14)))
 		}
