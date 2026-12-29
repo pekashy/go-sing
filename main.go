@@ -16,9 +16,19 @@ import (
 //go:embed Icon.png
 var icon []byte
 
+const olderRuns = "An older go-sing is still running, and the two cannot run at the same time.\n\n" +
+	"Quit the older go-sing from its icon in the notification area: right-click the icon and choose Quit. " +
+	"Then start go-sing again."
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == supervisor.Command {
 		os.Exit(supervisor.Main(os.Args[2:]))
+	}
+
+	if singleinstance.OlderRunning() {
+		log.Println(olderRuns)
+		singleinstance.Tell(olderRuns)
+		os.Exit(1)
 	}
 
 	first, lock, err := singleinstance.Acquire()
