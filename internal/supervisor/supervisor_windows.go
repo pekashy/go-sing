@@ -115,7 +115,7 @@ func supervise(app *link) int {
 	singBox := filepath.Join(dataDir, config.SingBoxExeName)
 	stop := app.stopRequested()
 
-	endStrays(singBox)
+	ended := endStrays(singBox)
 
 	logs, err := openLogFile(filepath.Join(dataDir, config.SingBoxLogDir, config.SingBoxLogFile))
 	if err != nil {
@@ -123,17 +123,21 @@ func supervise(app *link) int {
 		return 1
 	}
 	defer logs.Close()
+	tell := func(text string) {
+		logs.WriteLine(text)
+		logs.Flush()
+		app.send(MsgLog, text)
+	}
+	for _, stray := range ended {
+		tell(fmt.Sprintf("[A sing-box that an earlier go-sing started was still running, and has been ended: %s (pid %d)]", stray.Path, stray.PID))
+	}
 
 	configPath := filepath.Join(dataDir, config.SingBoxConfigFile)
 	var devices []string
 	if data, err := os.ReadFile(configPath); err == nil {
 		devices = config.TunDevices(data)
 	}
-	if !waitForDevices(devices, stop, func(text string) {
-		logs.WriteLine(text)
-		logs.Flush()
-		app.send(MsgLog, text)
-	}) {
+	if !waitForDevices(devices, stop, tell) {
 		return 0
 	}
 

@@ -4,6 +4,7 @@ package supervisor
 
 import (
 	"fmt"
+	"go-sing/config"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -104,13 +105,33 @@ func (c *child) kill() {
 	c.cmd.Process.Kill()
 }
 
-// endStrays ends the processes that run from our own sing-box.exe: one that an
-// earlier go-sing left behind holds the network device that the new one needs.
-func endStrays(exe string) {
-	ours, err := os.Stat(exe)
-	if err != nil {
-		return
+// endStrays ends the sing-boxes that a go-sing started, here or in another folder: only one of them can hold
+// the network device of the users' config, and the user has just asked for this go-sing's own.
+func endStrays(exe string) []Running {
+	if _, err := os.Stat(exe); err != nil {
+		return nil
 	}
+	var ended []Running
+	eachGoSingSingBox(exe, windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, func(process windows.Handle, running Running) {
+		if windows.TerminateProcess(process, 1) == nil {
+			windows.WaitForSingleObject(process, 5000)
+			ended = append(ended, running)
+		}
+	})
+	return ended
+}
+
+// GoSingSingBoxes serves go-sing's window, which shows the VPN as stopped while one of these may carry all traffic.
+func GoSingSingBoxes(exe string) []Running {
+	var found []Running
+	eachGoSingSingBox(exe, 0, func(_ windows.Handle, running Running) { found = append(found, running) })
+	return found
+}
+
+// eachGoSingSingBox checks each process's file on the handle that visit gets, so that a process number that
+// Windows has given out again in the meantime cannot lead to another process.
+func eachGoSingSingBox(exe string, rights uint32, visit func(windows.Handle, Running)) {
+	ours, _ := os.Stat(exe)
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return
@@ -120,29 +141,31 @@ func endStrays(exe string) {
 	var entry windows.ProcessEntry32
 	entry.Size = uint32(unsafe.Sizeof(entry))
 	for err := windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
-		if strings.EqualFold(windows.UTF16ToString(entry.ExeFile[:]), filepath.Base(exe)) {
-			endIfRunsFrom(entry.ProcessID, ours)
+		if !strings.EqualFold(windows.UTF16ToString(entry.ExeFile[:]), filepath.Base(exe)) {
+			continue
 		}
+		process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|rights, false, entry.ProcessID)
+		if err != nil {
+			continue
+		}
+		if path, ok := startedByGoSing(process, ours); ok {
+			visit(process, Running{PID: entry.ProcessID, Path: path})
+		}
+		windows.CloseHandle(process)
 	}
 }
 
-func endIfRunsFrom(pid uint32, file os.FileInfo) {
-	process, err := windows.OpenProcess(
-		windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
-	if err != nil {
-		return
-	}
-	defer windows.CloseHandle(process)
-
+func startedByGoSing(process windows.Handle, ours os.FileInfo) (string, bool) {
 	image := make([]uint16, windows.MAX_LONG_PATH)
 	size := uint32(len(image))
 	if windows.QueryFullProcessImageName(process, 0, &image[0], &size) != nil {
-		return
+		return "", false
+	}
+	path := windows.UTF16ToString(image[:size])
+	if strings.EqualFold(filepath.Base(filepath.Dir(path)), config.GoSingDataDir) {
+		return path, true
 	}
 	// The same file can go by several paths: a mapped drive, a short name, a link.
-	if running, err := os.Stat(windows.UTF16ToString(image[:size])); err != nil || !os.SameFile(file, running) {
-		return
-	}
-	windows.TerminateProcess(process, 1)
-	windows.WaitForSingleObject(process, 5000)
+	running, err := os.Stat(path)
+	return path, err == nil && ours != nil && os.SameFile(ours, running)
 }

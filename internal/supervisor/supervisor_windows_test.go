@@ -558,3 +558,69 @@ func TestLeftoverDeviceHoldsTheStartBack(t *testing.T) {
 		}
 	}
 }
+
+// A sing-box in the data folder of another go-sing is go-sing's, as the one that go-sing 1.1 left running in its old folder.
+func TestSingBoxOfAnotherGoSingIsEnded(t *testing.T) {
+	s := newStage(t, act{Behaviour: "obedient"})
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	startSingBoxIn := func(dir string) *exec.Cmd {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		exe := filepath.Join(dir, config.SingBoxExeName)
+		if os.Link(self, exe) != nil {
+			data, err := os.ReadFile(self)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(exe, data, 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		configPath := filepath.Join(dir, config.SingBoxConfigFile)
+		data, _ := json.Marshal(act{Behaviour: "stubborn"})
+		if err := os.WriteFile(configPath, data, 0644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(exe, "run", "-c", configPath)
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			cmd.Process.Kill()
+			cmd.Wait()
+		})
+		return cmd
+	}
+	elsewhere := t.TempDir()
+	goSings := startSingBoxIn(filepath.Join(elsewhere, "old go-sing", config.GoSingDataDir))
+	unrelated := startSingBoxIn(filepath.Join(elsewhere, "tools"))
+
+	listed := map[int]bool{}
+	for _, running := range GoSingSingBoxes(s.singBox()) {
+		listed[int(running.PID)] = true
+	}
+	if !listed[goSings.Process.Pid] || listed[unrelated.Process.Pid] {
+		t.Errorf("listed %v, want the sing-box of the other go-sing (pid %d) and not the one in no go-sing's folder (pid %d)",
+			listed, goSings.Process.Pid, unrelated.Process.Pid)
+	}
+
+	session := s.launch()
+	// The temporary folder can go by a short name, so the note is matched by the end of the path.
+	awaitLine(t, session, fmt.Sprintf(`%s\%s (pid %d)`, config.GoSingDataDir, config.SingBoxExeName, goSings.Process.Pid))
+	pid := started(t, session)
+	if alive(goSings.Process.Pid) {
+		t.Errorf("the sing-box that the go-sing in another folder started still runs beside the new one")
+	}
+	if !alive(unrelated.Process.Pid) {
+		t.Errorf("a sing-box in no go-sing's folder was ended")
+	}
+	session.Stop()
+	await(t, session, MsgExited)
+	eventually(t, "sing-box should be gone", func() bool { return !alive(pid) })
+}
