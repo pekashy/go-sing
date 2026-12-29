@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"go-sing/config"
 	"go-sing/internal/supervisor"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,6 +24,7 @@ type deliveryServer struct {
 
 	mutex   sync.Mutex
 	hits    map[string]int
+	breaks  map[string]int
 	down    bool
 	stall   bool
 	silent  bool
@@ -43,8 +45,19 @@ func newDeliveryServer(t *testing.T, version string, archive []byte) *deliverySe
 func (d *deliveryServer) serve(w http.ResponseWriter, r *http.Request) {
 	d.mutex.Lock()
 	d.hits[r.URL.Path]++
+	broken := d.breaks[r.URL.Path] > 0
+	if broken {
+		d.breaks[r.URL.Path]--
+	}
 	down, stall, silent, version, path, archive := d.down, d.stall, d.silent, d.version, d.path, d.archive
 	d.mutex.Unlock()
+
+	if broken {
+		// A body shorter than its stated length ends the download as a dropped connection does.
+		w.Header().Set("Content-Length", "1000000")
+		w.Write([]byte("cut short"))
+		return
+	}
 
 	switch r.URL.Path {
 	case "/delivery":
@@ -378,21 +391,26 @@ func TestArchiveThatIsOfNoUse(t *testing.T) {
 	cases := map[string]struct {
 		archive []byte
 		logged  string
+		breaks  map[string]int
 	}{
-		"sing-box.exe is not where the delivery config says": {zipOf(t, "elsewhere/sing-box.exe", program), "not found in the archive"},
-		"sing-box.exe does not run":                          {zipOf(t, inArchivePath, notAProgram), "trying out the downloaded sing-box.exe"},
+		"sing-box.exe is not where the delivery config says": {zipOf(t, "elsewhere/sing-box.exe", program), "not found in the archive", nil},
+		"sing-box.exe does not run":                          {zipOf(t, inArchivePath, notAProgram), "trying out the downloaded sing-box.exe", nil},
+		"the licence breaks off once first":                  {zipOf(t, "elsewhere/sing-box.exe", program), "not found in the archive", map[string]int{"/license": 1}},
+		"the archive breaks off twice first":                 {zipOf(t, "elsewhere/sing-box.exe", program), "not found in the archive", map[string]int{"/archive": 2}},
 	}
 	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {
 			d := newDeliveryServer(t, "1.0", test.archive)
+			d.set(func(d *deliveryServer) { d.breaks = maps.Clone(test.breaks) })
 			r := newInstallerRig(t, nil, "")
 			r.runInstaller()
 
-			eventually(t, "the installer should come back to the delivery config", func() bool { return d.count("/delivery") >= 5 })
-			// A fetch that broke off for another reason, such as a file that a virus scanner holds, is rightly made again.
-			brokenOff := r.log.count("Error ") - r.log.count(test.logged)
-			if fetched := d.count("/archive"); fetched != 1+brokenOff {
-				t.Errorf("an archive that is of no use was fetched %d times, want %d; the log:\n%s", fetched, 1+brokenOff, r.log.all())
+			eventually(t, "the installer should say what is wrong with the archive", func() bool { return r.log.count(test.logged) > 0 })
+			// A fetch that broke off, as of a file that a virus scanner holds, is rightly made again, but not one of an archive that has been looked into.
+			fetched, asked := d.count("/archive"), d.count("/delivery")
+			eventually(t, "the installer should come back to the delivery config", func() bool { return d.count("/delivery") >= asked+5 })
+			if again := d.count("/archive") - fetched; again != 0 {
+				t.Errorf("an archive that is of no use was fetched %d more times; the log:\n%s", again, r.log.all())
 			}
 			if r.log.count(test.logged) != 1 {
 				t.Errorf("want one line with %q; the log:\n%s", test.logged, r.log.all())
