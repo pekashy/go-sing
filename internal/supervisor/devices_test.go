@@ -50,7 +50,8 @@ func TestWaitForDevices(t *testing.T) {
 		t.Errorf("with a device that stays, the wait ended after %v, before the limit of %v", waited, deviceLimit)
 	}
 
-	looks["first"], looks["second"] = 3, 1<<30
+	// The first poll already finds only the second device, so the note at the limit names it however late that comes.
+	looks["first"], looks["second"] = 1, 1<<30
 	if ok, notes := wait([]string{"first", "second"}, nil); !ok || len(notes) != 2 || !strings.Contains(notes[1], "second is still there after") {
 		t.Errorf("with one device that goes and one that stays: got %v and the notes %q", ok, notes)
 	}
