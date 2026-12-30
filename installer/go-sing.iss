@@ -99,6 +99,8 @@ const
 var
   // What go-sing.exe said last about what kept it from doing its part, a line for each thing.
   Said: String;
+  // True once the uninstaller found no go-sing.exe to run.
+  WithoutGoSing: Boolean;
 
 procedure Hear(const S: String; const Error, FirstLine: Boolean);
 begin
@@ -168,16 +170,15 @@ end;
 
 // Before any file is removed, go-sing stops itself, and removes what it made while it ran: its folder in
 // ProgramData, and the settings of the user who uninstalls.
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+procedure StopAndCleanUp;
 var
   ResultCode: Integer;
 begin
-  if CurUninstallStep <> usUninstall then
-    exit;
   if not RunGoSing(ExpandConstant('{app}\go-sing.exe'), 'uninstall', ResultCode) then
   begin
     // Without go-sing.exe there is no go-sing to stop.
     Log('go-sing.exe could not be started: ' + SysErrorMessage(ResultCode));
+    WithoutGoSing := True;
     exit;
   end;
   Log('go-sing.exe setup uninstall ended with ' + IntToStr(ResultCode));
@@ -186,4 +187,27 @@ begin
     SuppressibleMsgBox('go-sing is still running and could not be stopped. Quit go-sing from its icon in the notification area, or restart Windows, and uninstall it again.' + Why, mbError, MB_OK, IDOK);
     Abort;
   end;
+end;
+
+// Only go-sing.exe removes go-sing's folder in ProgramData, which it does only if nobody but an administrator can
+// have put anything there. A virus scanner may have taken go-sing.exe away; then the user is told what stays.
+procedure TellWhatStays;
+var
+  Stays: String;
+begin
+  Stays := '';
+  if DirExists(ExpandConstant('{commonappdata}\go-sing')) then
+    Stays := Stays + #13#10 + ExpandConstant('{commonappdata}\go-sing') + ', with sing-box''s logs';
+  if DirExists(ExpandConstant('{localappdata}\go-sing')) then
+    Stays := Stays + #13#10 + ExpandConstant('{localappdata}\go-sing') + ', with your subscription';
+  if Stays <> '' then
+    SuppressibleMsgBox('go-sing.exe was missing, so what go-sing made while it ran could not be removed. Remove it yourself if you want it gone:' + #13#10 + Stays, mbInformation, MB_OK, IDOK);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    StopAndCleanUp
+  else if (CurUninstallStep = usPostUninstall) and WithoutGoSing then
+    TellWhatStays;
 end;

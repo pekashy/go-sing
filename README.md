@@ -62,6 +62,8 @@ go-sing uses `C:\ProgramData\go-sing` only if nobody but an administrator can ha
 
 Remove go-sing from Windows' list of installed apps. That stops go-sing and its VPN, and removes go-sing's folders in Program Files and ProgramData, and the settings of the account that answered Windows' prompt for administrator rights: yours, unless you gave the prompt another account's password. Every other user of the PC removes `%LOCALAPPDATA%\go-sing` from their own profile.
 
+`go-sing.exe` does the part of this that is outside Program Files. If the file is gone, as when a virus scanner took it away, the uninstaller removes the rest and names the folders that stay, for you to remove.
+
 #### Without the installer
 
 A `go-sing.exe` that is started from a folder of your own, without its installer, still works as go-sing 1.2 did: it downloads sing-box and keeps everything in `go-sing-data` beside it.
