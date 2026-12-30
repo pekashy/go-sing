@@ -324,7 +324,8 @@ func TestExitOfSingBoxIsReported(t *testing.T) {
 
 func TestMissingSingBoxIsReported(t *testing.T) {
 	s := newStage(t, act{Behaviour: "obedient"})
-	if err := os.Remove(s.singBox()); err != nil {
+	// Moved away, not removed: where sing-box.exe is a link to this test, Windows removes no link to a program that runs.
+	if err := os.Rename(s.singBox(), s.singBox()+".away"); err != nil {
 		t.Fatal(err)
 	}
 	session := s.launch()
