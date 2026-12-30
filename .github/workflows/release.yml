@@ -1,10 +1,12 @@
 name: release
 
-# Builds go-sing.exe from a tag that is pushed, such as v1.2.1, and puts it into a
-# draft release, which a person checks and publishes. The program comes from the
-# tagged source alone, built by the newest Go of the version that go.mod names,
-# without the paths of the machine that built it (-trimpath) and without debug
-# symbols; the release notes give its SHA-256.
+# Builds go-sing's installer from a tag that is pushed, such as v1.3.0, and puts it into a
+# draft release, which a person checks and publishes. go-sing.exe comes from the tagged
+# source alone, built by the newest Go of the version that go.mod names, without the paths
+# of the machine that built it (-trimpath) and without debug symbols. The installer brings
+# the sing-box that delivery/delivery_config.json names, checked against the SHA-256 given
+# there, and is made by the Inno Setup that installer/inno-setup.env names. The release
+# notes give the installer's SHA-256, and say where the source of that sing-box is.
 on:
   push:
     tags: ['v*']
@@ -21,6 +23,9 @@ jobs:
   windows:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      go: ${{ steps.build.outputs.go }}
     steps:
       - uses: actions/checkout@v7
 
@@ -56,6 +61,7 @@ jobs:
         run: go test -count=1 -run '^TestBuiltInArchiveMatchesItsChecksum$' ./config/
 
       - name: Build
+        id: build
         env:
           CGO_ENABLED: '1'
           GOOS: windows
@@ -72,16 +78,115 @@ jobs:
             echo "::error::go-sing.exe was built from a source that differs from the tag"
             exit 1
           fi
+          echo "go=$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+
+      - name: Hand go-sing.exe to the job that makes the installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-sing
+          path: go-sing.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  installer:
+    needs: windows
+    # Inno Setup, which makes the installer, runs on Windows only.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.windows.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Take go-sing.exe from the job that built it
+        uses: actions/download-artifact@v8
+        with:
+          name: go-sing
+          path: stage
+
+      - name: Put sing-box and the licences beside go-sing.exe
+        run: python installer/stage.py stage --notes sing-box.md
+
+      # The runner has an Inno Setup of its own, which is whatever its image was built with.
+      - name: Install the Inno Setup that installer/inno-setup.env names
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $pin = @{}
+          foreach ($line in Get-Content installer\inno-setup.env) {
+              if ($line -match '^(\w+)=(\S+)$') { $pin[$Matches[1]] = $Matches[2] }
+          }
+          $version, $sum = $pin.INNO_VERSION, $pin.INNO_SHA256
+          if (-not $version -or -not $sum) { throw 'installer\inno-setup.env names no INNO_VERSION and INNO_SHA256' }
+
+          $download = Join-Path $env:RUNNER_TEMP "innosetup-$version.exe"
+          $address = "https://github.com/jrsoftware/issrc/releases/download/is-$($version.Replace('.', '_'))/innosetup-$version.exe"
+          curl.exe --fail --location --retry 5 --silent --show-error --output $download $address
+          $found = (Get-FileHash $download -Algorithm SHA256).Hash.ToLower()
+          if ($found -ne $sum) { throw "innosetup-$version.exe has the SHA-256 $found, and installer\inno-setup.env gives $sum" }
+
+          $folder = Join-Path $env:RUNNER_TEMP 'inno-setup'
+          if (Test-Path $folder) { throw "$folder is there already" }
+          $run = Start-Process $download -Wait -PassThru `
+              -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/ALLUSERS', "/DIR=$folder"
+          if ($run.ExitCode -ne 0) { throw "the installer of Inno Setup ended with $($run.ExitCode)" }
+          # In a folder that is new, the compiler can only be the one that was just installed.
+          $compiler = Join-Path $folder 'ISCC.exe'
+          if (-not (Test-Path $compiler)) { throw "the installer of Inno Setup did not put ISCC.exe into $folder" }
+          "ISCC=$compiler" >> $env:GITHUB_ENV
+          "INNO_VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # Inno Setup looks for a path that is not whole beside its script.
+          & $env:ISCC /Q "/DAppVersion=$env:VERSION" "/DStage=$env:GITHUB_WORKSPACE\stage" "/DOutput=$env:GITHUB_WORKSPACE\out" installer\go-sing.iss
+          Get-Item "out\go-sing-$env:VERSION-setup.exe" | Format-List Name, Length
+
+      # What the draft release offers has been installed and removed once, on this runner.
+      - name: Try the installer
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $log = Join-Path $env:RUNNER_TEMP 'install.log'
+          $run = Start-Process "out\go-sing-$env:VERSION-setup.exe" -Wait -PassThru `
+              -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$log"
+          if ($run.ExitCode -ne 0) {
+              Get-Content $log -Tail 40 -ErrorAction SilentlyContinue
+              throw "the installer ended with $($run.ExitCode)"
+          }
+          $app = Join-Path $env:ProgramFiles 'go-sing'
+          foreach ($name in 'go-sing.exe', 'sing-box.exe') {
+              if ((Get-FileHash "$app\$name").Hash -ne (Get-FileHash "stage\$name").Hash) {
+                  throw "$app\$name is not the $name that the installer was built with"
+              }
+          }
+          foreach ($name in 'installed.txt', 'NOTICE.txt', 'licenses\go-sing-LICENSE.txt', 'licenses\sing-box-LICENSE.txt', 'licenses\GPL-3.0.txt') {
+              if (-not (Test-Path "$app\$name")) { throw "the installer did not put $name into $app" }
+          }
+          $want = (Get-Content delivery\delivery_config.json -Raw | ConvertFrom-Json).sing_box_version
+          $said = @(& "$app\sing-box.exe" version)[0]
+          if ($said -ne "sing-box version $want") { throw "the installed sing-box.exe says '$said', want version $want" }
+
+          $run = Start-Process "$app\unins000.exe" -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          if ($run.ExitCode -ne 0) { throw "the uninstaller ended with $($run.ExitCode)" }
+          foreach ($left in $app, (Join-Path $env:ProgramData 'go-sing')) {
+              if (Test-Path $left) { throw "the uninstaller left $left" }
+          }
 
       - name: Make a draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          GO_VERSION: ${{ needs.windows.outputs.go }}
         run: |
-          sum="$(sha256sum go-sing.exe | cut -d' ' -f1)"
-          go_version="$(go env GOVERSION)"
+          installer="go-sing-$VERSION-setup.exe"
+          sum="$(sha256sum "out/$installer" | cut -d' ' -f1)"
           {
-            echo "go-sing.exe, built by the [release workflow](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) from $GITHUB_REF_NAME ($GITHUB_SHA) with $go_version."
+            echo "\`$installer\` installs go-sing $VERSION for every user of the PC, for which Windows asks for administrator rights. It was built by the [release workflow](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) from $GITHUB_REF_NAME ($GITHUB_SHA) with $GO_VERSION and Inno Setup $INNO_VERSION."
             echo
             echo "SHA-256: \`$sum\`"
+            echo
+            cat sing-box.md
           } > notes.md
-          gh release create "$GITHUB_REF_NAME" go-sing.exe --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" "out/$installer" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
