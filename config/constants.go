@@ -1,8 +1,9 @@
 package config
 
-// DeliveryConfigURL is a variable so that a build can set it without editing the source:
+// DeliveryConfigURL is empty in a build that uses the delivery config it was built with, delivery/delivery_config.json.
+// A build can name one on a web server instead, which must be an https:// address:
 // go build -ldflags "-X go-sing/config.DeliveryConfigURL=https://example.com/delivery.json"
-var DeliveryConfigURL = "https://raw.githubusercontent.com/pekashy/go-sing/a311c5534eeda63ab8c7c82ecbec5861ff1e2538/delivery/delivery_config.json"
+var DeliveryConfigURL = ""
 
 // DeliveryConfigURLEnv overrides DeliveryConfigURL at run time; the end-to-end tests use it.
 const DeliveryConfigURLEnv = "GO_SING_DELIVERY_URL"

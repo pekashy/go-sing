@@ -149,6 +149,8 @@ func (a *App) drawLogs() {
 	atEnd := a.logsScroll.Offset.Y+a.logsScroll.Size().Height >= a.logsScroll.Content.MinSize().Height-1
 	a.logsText.setLines(a.logs.take())
 	if atEnd {
+		// The scroll learns the new height of the view only when it is refreshed; before that, its bottom is the old one.
+		a.logsScroll.Refresh()
 		a.logsScroll.ScrollToBottom()
 	}
 	a.logs.redrawTook(time.Since(began))

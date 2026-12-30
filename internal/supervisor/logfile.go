@@ -16,6 +16,13 @@ const keptLogs = 5
 var (
 	maxLogSize int64 = 10 << 20
 	now              = time.Now
+	// reopenDelay is how long a log file that could not be written rests before go-sing opens it again.
+	reopenDelay = time.Second
+	// openForAppend opens the log file; a test makes it fail. Appending keeps the lines apart if a supervisor that
+	// is on its way out still writes.
+	openForAppend = func(path string) (*os.File, error) {
+		return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	}
 )
 
 type logFile struct {
@@ -25,6 +32,10 @@ type logFile struct {
 	file   *os.File
 	writer *bufio.Writer
 	size   int64
+	closed bool
+	// failure is why the file could not be written, until a line is written again; the lines between are lost.
+	failure  error
+	reopenAt time.Time
 }
 
 func openLogFile(path string) (*logFile, error) {
@@ -46,8 +57,7 @@ func (l *logFile) startAnew() error {
 	}
 	l.dropOldest()
 
-	// Appending keeps the lines apart if a supervisor that is on its way out still writes.
-	file, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	file, err := openForAppend(l.path)
 	if err != nil {
 		return err
 	}
@@ -88,31 +98,87 @@ func (l *logFile) dropOldest() {
 	}
 }
 
+// WriteLine carries on after a line that could not be written, as on a full disk: the file is opened again a moment
+// later, and a note in it says where lines are missing.
 func (l *logFile) WriteLine(line string) {
 	l.mutex.Lock()
 	defer l.mutex.Unlock()
-	if l.file == nil {
+	if l.closed {
 		return
 	}
-	if l.size > maxLogSize && l.startAnew() != nil {
+	if l.file != nil && l.size > maxLogSize {
+		if err := l.startAnew(); err != nil {
+			l.fail(err)
+		}
+	}
+	if l.file == nil && !l.reopen() {
 		return
 	}
-	written, _ := l.writer.WriteString(line)
-	l.writer.WriteByte('\n')
+	if l.failure != nil {
+		note := fmt.Sprintf("[Lines are missing here: go-sing could not write to this file (%v)]", l.failure)
+		l.failure = nil
+		if !l.write(note) {
+			return
+		}
+	}
+	l.write(line)
+}
+
+func (l *logFile) write(line string) bool {
+	written, err := l.writer.WriteString(line)
+	if err == nil {
+		err = l.writer.WriteByte('\n')
+	}
+	if err != nil {
+		l.fail(err)
+		return false
+	}
 	l.size += int64(written) + 1
+	return true
+}
+
+// fail lets go of a file that could not be written: a writer that failed once refuses everything after.
+func (l *logFile) fail(err error) {
+	if l.failure == nil {
+		l.failure = err
+	}
+	if l.file != nil {
+		l.file.Close()
+		l.file = nil
+	}
+	l.reopenAt = now().Add(reopenDelay)
+}
+
+func (l *logFile) reopen() bool {
+	if now().Before(l.reopenAt) {
+		return false
+	}
+	file, err := openForAppend(l.path)
+	if err != nil {
+		l.fail(err)
+		return false
+	}
+	l.file, l.writer, l.size = file, bufio.NewWriter(file), 0
+	if info, err := file.Stat(); err == nil {
+		l.size = info.Size()
+	}
+	return true
 }
 
 func (l *logFile) Flush() {
 	l.mutex.Lock()
 	defer l.mutex.Unlock()
 	if l.file != nil {
-		l.writer.Flush()
+		if err := l.writer.Flush(); err != nil {
+			l.fail(err)
+		}
 	}
 }
 
 func (l *logFile) Close() {
 	l.mutex.Lock()
 	defer l.mutex.Unlock()
+	l.closed = true
 	if l.file != nil {
 		l.writer.Flush()
 		l.file.Close()

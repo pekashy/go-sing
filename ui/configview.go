@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"strings"
@@ -20,13 +21,18 @@ func (a *App) showSingBoxConfig() {
 	}
 	a.configBuffer = string(configData)
 
-	shown := a.configBuffer
+	a.configText.setLines(strings.Split(formatConfig(configData), "\n"))
+}
+
+// formatConfig indents a config that is JSON, and leaves one that is not as it is.
+func formatConfig(configData []byte) string {
 	var formatted any
-	if err := json.Unmarshal(configData, &formatted); err == nil {
-		prettyJSON, _ := json.MarshalIndent(formatted, "", "  ")
-		shown = string(prettyJSON)
+	// A config.json that was saved by hand may begin with a byte order mark, which the JSON reader takes for an error.
+	if err := json.Unmarshal(bytes.TrimPrefix(configData, []byte("\xef\xbb\xbf")), &formatted); err != nil {
+		return string(configData)
 	}
-	a.configText.setLines(strings.Split(shown, "\n"))
+	prettyJSON, _ := json.MarshalIndent(formatted, "", "  ")
+	return string(prettyJSON)
 }
 
 // watchConfigFile notices a config.json that something other than go-sing has

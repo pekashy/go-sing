@@ -3,6 +3,8 @@
 package e2e
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -105,7 +107,7 @@ func (ts *tunnelScenario) startBy(press func()) {
 		// go-sing starts sing-box again for up to 90 seconds while Windows refuses it a network device.
 		state := ts.app.waitForState("the window should show the VPN as running, or go-sing should say why not", 150*time.Second, func(state State) (bool, string) {
 			start, stop := state.Button("start"), state.Button("stop")
-			running := start.Text == "Start" && !start.Enabled && stop.Enabled
+			running := start.Text == connected && !start.Enabled && stop.Enabled
 			failed := start.Enabled && !stop.Enabled && sessionEndings(state.Logs) > ended
 			return running || failed, fmt.Sprintf("Start reads %q and enabled=%v, Stop enabled=%v", start.Text, start.Enabled, stop.Enabled)
 		})
@@ -315,4 +317,30 @@ func TestConfigRejectedBySingBoxIsReported(t *testing.T) {
 		app.waitStopped()
 		app.assertNoConnectionClaimed("sing-box refused the config")
 	})
+}
+
+// TestSubscriptionWithAByteOrderMark is about a subscription that a Windows editor saved as "UTF-8 with BOM". sing-box
+// refuses a config that begins with that mark, so go-sing has to save the config without it.
+func TestSubscriptionWithAByteOrderMark(t *testing.T) {
+	ts := newTunnelScenario(t, false)
+	// Without the spaces of the config that is installed already, so that only a saved answer passes the check below.
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, []byte(ts.tunnel.SingBoxConfig())); err != nil {
+		t.Fatal(err)
+	}
+	config := compact.String()
+	subscription := ts.serveSubscription("with-mark", "\xef\xbb\xbf"+config)
+
+	ts.app.typeURL(subscription)
+	ts.app.mustPress("Update Config")
+	ts.eventually("config.json should hold the subscription's config without the mark", 20*time.Second, func() (bool, string) {
+		saved := ts.readData("config.json")
+		return saved == config, fmt.Sprintf("it holds %d bytes that begin with %q", len(saved), saved[:min(len(saved), 12)])
+	})
+
+	ts.start()
+	ts.waitTrafficFlows()
+	ts.app.mustPress("stop")
+	ts.waitTunnelGone()
+	ts.app.waitStopped()
 }

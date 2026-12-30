@@ -263,13 +263,16 @@ func (a *App) waitForStart(label string, enabled bool) State {
 		})
 }
 
+// connected is what the Start button reads while the VPN runs.
+const connected = "Connected"
+
 // waitRunning waits until the window shows the VPN as running: Stop enabled, and
-// Start disabled under its own name, which it loses while the VPN is on its way up.
+// Start disabled and reading "Connected", which it does not while the VPN is on its way up.
 func (a *App) waitRunning() State {
 	a.s.t.Helper()
 	return a.waitForState("the window should show the VPN as running", 20*time.Second, func(state State) (bool, string) {
 		start, stop := state.Button("start"), state.Button("stop")
-		return start.Text == "Start" && !start.Enabled && stop.Enabled,
+		return start.Text == connected && !start.Enabled && stop.Enabled,
 			fmt.Sprintf("Start reads %q and enabled=%v, Stop enabled=%v", start.Text, start.Enabled, stop.Enabled)
 	})
 }

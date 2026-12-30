@@ -19,10 +19,10 @@ import (
 type screenBar struct {
 	window, canvas uintptr
 	room           int32
-	painting       sync.Mutex
-	shown          string
 
-	mutex     sync.Mutex
+	mutex sync.Mutex
+	// wanted is the text that the strip's thread is to show next.
+	wanted    string
 	step      string
 	processes []*barProcess
 	endings   int
@@ -90,8 +90,24 @@ func (b *screenBar) show(shown chan<- error) {
 		if got, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&message)), 0, 0, 0); int32(got) <= 0 {
 			return
 		}
+		if message.id == wmShowText {
+			b.showText()
+			continue
+		}
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&message)))
 	}
+}
+
+// wmShowText asks the strip's thread to show the text that is wanted.
+const wmShowText = wmApp + 1
+
+// showText runs on the strip's thread, where setting the text of its window calls the window at once.
+func (b *screenBar) showText() {
+	b.mutex.Lock()
+	text := b.wanted
+	b.mutex.Unlock()
+	line, _ := windows.UTF16PtrFromString(text)
+	procSetWindowTextW.Call(b.window, uintptr(unsafe.Pointer(line)))
 }
 
 // refresh is also called before a picture of the screen is taken, so that the picture never shows a process that has ended as running.
@@ -108,16 +124,16 @@ func (b *screenBar) refresh() {
 	b.paint()
 }
 
+// paint leaves the text to the strip's own thread: setting the text of another thread's window waits until that
+// thread answers, and the guard against a test that is stuck must not wait for anything.
 func (b *screenBar) paint() {
-	b.painting.Lock()
-	defer b.painting.Unlock()
 	b.mutex.Lock()
 	text := b.text()
+	changed := text != b.wanted
+	b.wanted = text
 	b.mutex.Unlock()
-	if text != b.shown {
-		line, _ := windows.UTF16PtrFromString(text)
-		procSetWindowTextW.Call(b.window, uintptr(unsafe.Pointer(line)))
-		b.shown = text
+	if changed {
+		procPostMessageW.Call(b.window, wmShowText, 0, 0)
 	}
 }
 

@@ -20,6 +20,12 @@ done
 vm_target "$target"
 
 OPENSSH_RELEASE=10.4.0.0p1-Preview
+# The SHA-256 of the release's assets as GitHub lists them; a new release needs its own.
+case "$OPENSSH_ASSET" in
+    OpenSSH-Win64.zip) OPENSSH_SHA256=b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957 ;;
+    OpenSSH-ARM64.zip) OPENSSH_SHA256=d2b1928225479fec9e0c938f527fdb5ed676446cca1bbcc5af84aca1f272842e ;;
+    *) die "no checksum for $OPENSSH_ASSET of OpenSSH $OPENSSH_RELEASE" ;;
+esac
 VIRTIO_WIN_URL=https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.302-1/virtio-win-0.1.302.iso
 VIRTIO_WIN_SHA256=303f7ae40dad495d6ae474fdc571df58958a4dbc5c37a522d80f9a203867949d
 DISK_SIZE=64G
@@ -130,8 +136,12 @@ install_windows() {
         "$VM_LIB_DIR/autounattend.xml" > "$unattend_dir/autounattend.xml"
     cp "$VM_LIB_DIR/bootstrap.ps1" "$unattend_dir/provision/"
     cp "$SSH_KEY.pub" "$unattend_dir/provision/authorized_keys"
-    fetch "https://github.com/PowerShell/Win32-OpenSSH/releases/download/$OPENSSH_RELEASE/$OPENSSH_ASSET" "$DL_DIR/$OPENSSH_ASSET"
-    cp "$DL_DIR/$OPENSSH_ASSET" "$unattend_dir/provision/OpenSSH.zip"
+    # The release is in the name, so that a download of an earlier one is not taken for it.
+    local openssh_zip="$DL_DIR/OpenSSH-$OPENSSH_RELEASE-${OPENSSH_ASSET#OpenSSH-}"
+    fetch "https://github.com/PowerShell/Win32-OpenSSH/releases/download/$OPENSSH_RELEASE/$OPENSSH_ASSET" "$openssh_zip"
+    # Its SSH server is what the tests reach the VM by, with administrator rights.
+    sha_check 256 "$OPENSSH_SHA256" "$openssh_zip"
+    cp "$openssh_zip" "$unattend_dir/provision/OpenSSH.zip"
 
     if [ "$QEMU_ARCH" = aarch64 ]; then
         # Windows on ARM has no driver for any network card QEMU offers; Setup loads

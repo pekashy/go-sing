@@ -272,7 +272,7 @@ func (u *upgrade) startAfterUpgrade() {
 				return true, ""
 			}
 			start, stop := state.Button("start"), state.Button("stop")
-			if start.Text != "Start" || start.Enabled || !stop.Enabled {
+			if start.Text != connected || start.Enabled || !stop.Enabled {
 				return false, fmt.Sprintf("Start reads %q and enabled=%v, Stop enabled=%v", start.Text, start.Enabled, stop.Enabled)
 			}
 			// go-sing shows sing-box as running when it has not said within 20 seconds that it started, so only traffic tells.

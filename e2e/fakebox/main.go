@@ -61,6 +61,9 @@ func main() {
 		fmt.Println("sing-box version fakebox")
 		return
 	}
+	// First of all, as sing-box does: an interrupt while it starts up asks it to shut down as well.
+	interrupts := make(chan os.Signal, 4)
+	signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM)
 
 	configPath, workingDir := "", ""
 	for i := 1; i < len(os.Args)-1; i++ {
@@ -102,13 +105,17 @@ func main() {
 		plan = *document.Fakebox
 	}
 
-	interrupts := make(chan os.Signal, 4)
-	signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM)
-
 	for _, line := range plan.Stderr {
 		fmt.Fprintln(os.Stderr, line)
 	}
-	time.Sleep(time.Duration(plan.StartDelayMs) * time.Millisecond)
+	for started := time.After(time.Duration(plan.StartDelayMs) * time.Millisecond); started != nil; {
+		select {
+		case sig := <-interrupts:
+			answer(sig, plan, recordDir)
+		case <-started:
+			started = nil
+		}
+	}
 	if !plan.SilentStart {
 		fmt.Fprintln(os.Stderr, "INFO[0000] sing-box started (0.00s)")
 	}
@@ -126,13 +133,7 @@ func main() {
 	for {
 		select {
 		case sig := <-interrupts:
-			if plan.IgnoreInterrupt {
-				fmt.Fprintf(os.Stderr, "WARN[0000] fakebox: ignoring %v\n", sig)
-				continue
-			}
-			fmt.Fprintln(os.Stderr, "INFO[0000] sing-box closed")
-			writeExit(recordDir, "interrupt")
-			os.Exit(0)
+			answer(sig, plan, recordDir)
 		case <-deadline:
 			for _, line := range plan.FinalStderr {
 				fmt.Fprintln(os.Stderr, line)
@@ -208,6 +209,17 @@ func writeLaunchRecord(recordDir, configPath string) {
 	}
 	data, _ := json.MarshalIndent(record, "", "  ")
 	os.WriteFile(filepath.Join(recordDir, strconv.Itoa(os.Getpid())+".json"), data, 0644)
+}
+
+// answer is what sing-box does on an interrupt: it shuts down, unless the script says that it hangs.
+func answer(sig os.Signal, plan script, recordDir string) {
+	if plan.IgnoreInterrupt {
+		fmt.Fprintf(os.Stderr, "WARN[0000] fakebox: ignoring %v\n", sig)
+		return
+	}
+	fmt.Fprintln(os.Stderr, "INFO[0000] sing-box closed")
+	writeExit(recordDir, "interrupt")
+	os.Exit(0)
 }
 
 func writeExit(recordDir, reason string) {

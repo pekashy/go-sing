@@ -5,6 +5,8 @@ usage: summary.py <test.json>
        summary.py --done <test.json>          the tests that need not run again, one name a line
        summary.py --failure <n> <test.json> [bytes]   what the n-th test that failed wrote, cut to fit that many bytes;
                                                       exit code 3 when fewer tests failed
+       summary.py --cut-short <part.json> <reason>    fails the test that was under way when the test program was
+                                                      ended, and prints its name; exit code 3 when none was
 
 A run that went on in a fresh machine has the output of every part in the file; a
 test's last result counts. Beside the file, restarts.txt says why each fresh
@@ -137,6 +139,26 @@ def notes_beside(path, name):
         return []
 
 
+def cut_short(path, reason):
+    # The test that started last and has no result was under way. A failure gives it a result, as the test program's
+    # guard against a stuck test does, so that a fresh machine goes on after it.
+    started, ended = [], set()
+    for event in events_in(path):
+        if event.get("Action") == "run":
+            started.append(event["Test"])
+        elif event.get("Action") in ("pass", "fail", "skip"):
+            ended.add(event["Test"])
+    unfinished = [name for name in started if name not in ended]
+    if not unfinished:
+        return 3
+    name = unfinished[-1]
+    with open(path, "a", encoding="utf-8") as events:
+        events.write(json.dumps({"Action": "output", "Test": name, "Output": f"    {reason}\n"}) + "\n")
+        events.write(json.dumps({"Action": "fail", "Test": name}) + "\n")
+    print(name)
+    return 0
+
+
 def done(results):
     # A test with a result stands for its subtests; one without is run again for those of them that have none.
     for name in sorted(results):
@@ -149,6 +171,8 @@ if __name__ == "__main__":
         done(results_in(sys.argv[2]))
     elif len(sys.argv) in (4, 5) and sys.argv[1] == "--failure" and all(n.isdigit() for n in sys.argv[2:3] + sys.argv[4:]) and int(sys.argv[2]) > 0:
         sys.exit(failure(sys.argv[3], int(sys.argv[2]), int(sys.argv[4]) if len(sys.argv) == 5 else None))
+    elif len(sys.argv) == 4 and sys.argv[1] == "--cut-short":
+        sys.exit(cut_short(sys.argv[2], sys.argv[3]))
     elif len(sys.argv) == 2:
         summarise(results_in(sys.argv[1]), notes_beside(sys.argv[1], "restarts.txt"), notes_beside(sys.argv[1], "stopped.txt"),
                   notes_in(sys.argv[1]))

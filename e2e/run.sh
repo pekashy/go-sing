@@ -141,11 +141,15 @@ rm -f "$results/restarts.txt" "$results/stopped.txt" "$results/summary.txt"
 # A VM that has crashed or frozen must end the run, not hold it until somebody looks.
 silence_limit=600
 [ "$QEMU_ACCEL" = tcg ] && silence_limit=1800
+# progress prints the test program's exit code, "died", or "running" and the size of its log.
 progress() {
     vm_ssh_within 90 'if (Test-Path C:\e2e\results\test.log.exit) { Get-Content C:\e2e\results\test.log.exit }
-                      elseif (Get-Process e2e.test -ErrorAction SilentlyContinue) { "running" }
+                      elseif (Get-Process e2e.test -ErrorAction SilentlyContinue) { "running " + (Get-Item C:\e2e\results\test.log -ErrorAction SilentlyContinue).Length }
                       else { "died" }' 2>/dev/null | tr -d '\r' || true
 }
+# The test program ends a test that takes longer than 10 minutes times the scale by itself (testLimit in
+# harness_scenario_test.go). A program that writes nothing for longer is stuck where that guard does not reach.
+quiet_limit="$(awk -v scale="$scale" 'BEGIN { printf "%d", (10 + 5) * 60 * scale }')"
 
 # run_part [flags for the test program] sets $status to the program's exit code
 # and $stop_reason to what its log says about a run that stopped early.
@@ -179,7 +183,8 @@ run_part() {
     tail_pid=$!
 
     status=""
-    local answer following said last_answer=$SECONDS asking=""
+    quiet_reason=""
+    local answer following said last_answer=$SECONDS asking="" size="" last_size="" grown=$SECONDS
     while [ -z "$status" ]; do
         sleep 5
         # The follower is looked at before its output, so one found gone has written its last line already.
@@ -196,37 +201,74 @@ run_part() {
                 continue
                 ;;
         esac
+        # A follower that is alive shows only that SSH works; the tests make progress while their log grows.
         if [ -n "$following" ]; then
             last_answer=$SECONDS
-            continue
+            size="here $(wc -c < "$follow_log")"
+        else
+            if [ -z "$asking" ]; then
+                asking=1
+                said="$(head -c 600 "$follow_log.err" | tr -s '\r\n' ' ' || true)"
+                said="${said% }"
+                log "the log's follower ended before the tests did${said:+ (it said: $said)}, so run.sh asks the VM every five seconds how they are"
+            fi
+            answer="$(progress)"
+            case "$answer" in
+                running*)
+                    last_answer=$SECONDS
+                    size="in the VM ${answer#running}"
+                    ;;
+                "")
+                    vm_running || { vm_last_words; die "the VM stopped while the tests ran"; }
+                    if [ $((SECONDS - last_answer)) -gt "$silence_limit" ]; then
+                        vm_diagnose "$results/screens/vm-does-not-answer.png"
+                        die "the VM has not answered for $silence_limit seconds"
+                    fi
+                    ;;
+                died)
+                    # The program may have written its exit code and ended between the two looks above.
+                    status="$(progress)"
+                    case "$status" in running*) status="" ;; esac
+                    ;;
+                *)
+                    status="$answer"
+                    ;;
+            esac
         fi
-        if [ -z "$asking" ]; then
+        if [ "$size" != "$last_size" ]; then
+            last_size="$size"
+            grown=$SECONDS
+        fi
+        if [ -z "$status" ] && [ $((SECONDS - grown)) -gt "$quiet_limit" ]; then
+            grown=$SECONDS
+            # Windows' SSH server can let a new connection wait while the follower's session lasts.
+            stop_follower
+            # The follower is gone because it was ended here, which says nothing about the tests.
             asking=1
-            said="$(head -c 600 "$follow_log.err" | tr -s '\r\n' ' ' || true)"
-            said="${said% }"
-            log "the log's follower ended before the tests did${said:+ (it said: $said)}, so run.sh asks the VM every five seconds how they are"
+            vm_diagnose "$results/screens/tests-wrote-nothing.png"
+            answer="$(progress)"
+            if [ "$answer" = died ]; then
+                # The program may have written its exit code and ended between the two looks.
+                answer="$(progress)"
+            fi
+            case "$answer" in
+                running*)
+                    vm_ssh_within 90 'Get-Process e2e.test -ErrorAction SilentlyContinue | Stop-Process -Force' >/dev/null 2>&1 || true
+                    quiet_reason="the test program wrote nothing for $((quiet_limit / 60)) minutes, so run.sh ended it"
+                    log "$quiet_reason"
+                    status=3
+                    ;;
+                died)
+                    status=died
+                    ;;
+                "")
+                    # What is done about a VM that does not answer takes over.
+                    ;;
+                *)
+                    status="$answer"
+                    ;;
+            esac
         fi
-        answer="$(progress)"
-        case "$answer" in
-            running)
-                last_answer=$SECONDS
-                ;;
-            "")
-                vm_running || { vm_last_words; die "the VM stopped while the tests ran"; }
-                if [ $((SECONDS - last_answer)) -gt "$silence_limit" ]; then
-                    vm_diagnose "$results/screens/vm-does-not-answer.png"
-                    die "the VM has not answered for $silence_limit seconds"
-                fi
-                ;;
-            died)
-                # The program may have written its exit code and ended between the two looks above.
-                status="$(progress)"
-                if [ "$status" = running ]; then status=""; fi
-                ;;
-            *)
-                status="$answer"
-                ;;
-        esac
     done
     stop_follower
 
@@ -239,10 +281,25 @@ run_part() {
     if [ -f "$results/part.log" ]; then
         stop_reason="$(grep -a -F 'so the run stops' "$results/part.log" | tail -1 \
             | sed -e 's/^ *//' -e 's/^FAIL: //' -e 's/; the stacks of all goroutines follow$//' | tr -d '\r' || true)"
+        local ended_here="" cut_short
+        if [ -n "$quiet_reason" ] && [ -z "$stop_reason" ]; then
+            ended_here=1
+            # As after the test program's guard against a stuck test, the closing line of a run makes test2json report
+            # the result of a test that ended just before the program; the program may have ended within a line.
+            [ -z "$(tail -c 1 "$results/part.log")" ] || echo >> "$results/part.log"
+            printf '\026FAIL\n' >> "$results/part.log"
+        fi
         # The byte that marks a line for test2json is of no use to a reader.
         LC_ALL=C tr -d '\026' < "$results/part.log" >> "$results/test.log"
-        (cd "$REPO_DIR" && go tool test2json -t < "$results/part.log" >> "$results/test.json") || true
-        rm -f "$results/part.log"
+        (cd "$REPO_DIR" && go tool test2json -t < "$results/part.log" > "$results/part.json") || true
+        if [ -n "$ended_here" ] && cut_short="$(python3 "$VM_LIB_DIR/summary.py" --cut-short "$results/part.json" "$quiet_reason")"; then
+            quiet_reason="the test program wrote nothing for $((quiet_limit / 60)) minutes in $cut_short, so run.sh ended it"
+        fi
+        cat "$results/part.json" >> "$results/test.json" 2>/dev/null || true
+        rm -f "$results/part.log" "$results/part.json"
+    fi
+    if [ -z "$stop_reason" ]; then
+        stop_reason="$quiet_reason"
     fi
     if [ "$status" = died ]; then
         die "the test program stopped without finishing (log: $results/test.log)"

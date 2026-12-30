@@ -208,13 +208,27 @@ func (s *scenario) endRunIfStuck() {
 	}
 	var ended atomic.Bool
 	stuck := time.AfterFunc(limit, func() {
-		host.screenshot(s.name + "__stuck")
-		if *flagRecord {
-			host.cut(s.name)
+		// The picture must not keep the run from ending: whatever holds up the test may hold it up as well.
+		pictured := make(chan struct{})
+		go func() {
+			defer close(pictured)
+			host.screenshot(s.name + "__stuck")
+			if *flagRecord {
+				host.cut(s.name)
+			}
+		}()
+		late := false
+		select {
+		case <-pictured:
+		case <-time.After(90 * time.Second):
+			late = true
 		}
 		// What a test prints when it ends by itself during the screenshot would land among the lines below and spoil its result and the next test's.
 		if ended.Load() {
 			return
+		}
+		if late {
+			fmt.Println("    no picture of the screen came within 90 seconds")
 		}
 		printResult(fmt.Sprintf("--- FAIL: %s (%.2fs)", s.t.Name(), time.Since(s.started).Seconds()))
 		fmt.Printf("FAIL: %s did not end within %v, so the run stops here; the stacks of all goroutines follow\n", s.t.Name(), limit)

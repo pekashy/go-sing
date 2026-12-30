@@ -9,7 +9,7 @@ func TestCheckSingBoxConfig(t *testing.T) {
 		"line comments":              "{\n  // the log\n  \"log\": {}, # and more\n  \"route\": {}\n}",
 		"block comments":             `{"log": /* quiet */ {"disabled": true}}`,
 		"trailing commas":            `{"inbounds": [{"type": "tun",},], "outbounds": [],}`,
-		"a byte order mark":          "\xef\xbb\xbf" + `{"dns": {}}`,
+		"a byte order mark":          "\xef\xbb\xbf" + `{"dns": {}}`, // which go-sing takes off before it saves the config
 		"comment marks in strings":   `{"outbounds": [{"server": "https://example.com/a#b", "note": "/* not a comment */"}]}`,
 		"an escaped quote in a text": `{"log": {"output": "C:\\logs\\\"box\".log"}, "route": {}}`,
 	}

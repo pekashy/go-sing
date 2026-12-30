@@ -162,9 +162,15 @@ func TestEndingTheSupervisorEndsTheVPN(t *testing.T) {
 	modes(t, func(t *testing.T, elevated bool) {
 		s := newScenario(t, elevated)
 		app := s.installed(fakeConfig("supervisor-ended", nil))
+		window := app.waitWindow(true, 20*time.Second)
 		app.mustPress("start")
 		s.waitSingBoxRunning()
 		app.waitRunning()
+		// Most users close the window while the VPN runs, and go-sing carries on in the notification area.
+		if err := admin.CloseWindow(window.Handle); err != nil {
+			t.Fatal(err)
+		}
+		app.waitWindow(false, 10*time.Second)
 
 		var supervisors []Process
 		for _, process := range processesNamed(t, goSingExe) {
@@ -180,8 +186,11 @@ func TestEndingTheSupervisorEndsTheVPN(t *testing.T) {
 		}
 
 		s.waitNoSingBox("sing-box should not outlive the process that runs it")
+		// go-sing has no kill switch: traffic goes past the VPN now, which the user must not miss.
+		app.waitWindow(true, 10*time.Second)
 		app.waitStopped()
 		app.waitForLog("VPN connection lost", 10*time.Second)
+		app.waitForLog("outside the VPN", 10*time.Second)
 
 		app.mustPress("start")
 		s.waitSingBoxRunning()
@@ -304,6 +313,7 @@ func TestStopWhileSingBoxIsStillStarting(t *testing.T) {
 		}))
 
 		app.mustPress("start")
+		record := s.waitLaunches(1)[0]
 		s.waitSingBoxRunning()
 		s.eventually("Stop should be usable while sing-box is still starting", 10*time.Second, func() (bool, string) {
 			return app.press("stop"), "it stays disabled"
@@ -311,6 +321,13 @@ func TestStopWhileSingBoxIsStillStarting(t *testing.T) {
 		s.waitNoSingBox("Stop should end a sing-box that has not finished starting")
 		app.waitStopped()
 		app.assertNoConnectionClaimed("sing-box never finished starting")
+		// A sing-box that is still starting is asked to shut down too, and the stand-in answers as sing-box does.
+		if reason := s.exitReason(record.PID); reason != "interrupt" {
+			t.Errorf("sing-box was ended without being asked to shut down (the reason it left: %q)", reason)
+		}
+		if log := s.readData(filepath.Join("logs", "sing-box.log")); strings.Contains(log, "was ended") {
+			t.Errorf("sing-box's log file says that it was ended by force:\n%s", indent(lastLines(log, 5)))
+		}
 	})
 }
 

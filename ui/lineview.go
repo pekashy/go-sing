@@ -14,6 +14,11 @@ import (
 
 var monospace = fyne.TextStyle{Monospace: true}
 
+// longestPiece is the most runes that one piece of a line has when it is wrapped. Wrapping measures the rest of the
+// line for each row, so a line of a few thousand characters that are not all as wide as "M" took seconds; a longer
+// line is cut into pieces first, which only its rows at the cuts show.
+const longestPiece = 1000
+
 // lineView shows lines as one code block of a RichText would, to the pixel wherever a row
 // has room for a character, but holds objects only for the rows in sight of its scroll: a
 // RichText lays out and paints all of its rows at every change, which kept a processor
@@ -69,6 +74,10 @@ func (v *lineView) CreateRenderer() fyne.WidgetRenderer {
 func (v *lineView) wrapLines() {
 	th := v.Theme()
 	width := v.Size().Width - 2*th.Size(theme.SizeNameInnerPadding)
+	if width <= 0 && v.width > 0 {
+		// A minimised window leaves the view no room at all; the rows stay as they were for its return.
+		width = v.width
+	}
 	textSize, font := th.Size(theme.SizeNameText), ""
 	if resource := th.Font(monospace); resource != nil {
 		font = resource.Name()
@@ -89,7 +98,9 @@ func (v *lineView) wrapLines() {
 		if !ok {
 			if rows, ok = v.wrapped[line]; !ok {
 				for _, part := range strings.Split(line, "\n") {
-					rows = append(rows, wrap(part, v.width, v.measurer(part))...)
+					for _, piece := range pieces(part) {
+						rows = append(rows, wrap(piece, v.width, v.measurer(piece))...)
+					}
 				}
 			}
 			wrapped[line] = rows
@@ -198,10 +209,27 @@ func (r *lineViewRenderer) Objects() []fyne.CanvasObject {
 
 func (r *lineViewRenderer) Destroy() {}
 
+// pieces cuts a line into pieces of at most longestPiece runes.
+func pieces(line string) []string {
+	if len(line) <= longestPiece {
+		return []string{line}
+	}
+	var cut []string
+	count, start := 0, 0
+	for at := range line {
+		if count == longestPiece {
+			cut = append(cut, line[start:at])
+			count, start = 0, at
+		}
+		count++
+	}
+	return append(cut, line[start:])
+}
+
 // wrap breaks a line into rows as the toolkit's word wrapping does, which a RichText of the same width shows.
 func wrap(line string, width float32, measure func([]rune) float32) []string {
 	text := []rune(line)
-	if width < 0 || len(text) == 0 {
+	if width <= 0 || len(text) == 0 {
 		return []string{line}
 	}
 	fits := func(low, high int) bool { return measure(text[low:high]) <= width }

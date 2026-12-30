@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"go-sing/config"
 	"go-sing/vpn"
 	"strings"
@@ -16,15 +17,17 @@ func (a *App) handleUpdateConfig() {
 	a.Log("Fetching configuration from: " + url)
 
 	go func() {
-		changed, err := a.configFetcher.FetchConfig(url)
-		if err != nil {
+		changed, err := a.configFetcher.ChangeSubscription(url)
+		var notSaved *config.NotSavedError
+		switch {
+		case errors.Is(err, config.ErrSuperseded):
+			a.Log("The configuration from " + url + " came after you had asked for another one, so it was not used")
+			return
+		case errors.As(err, &notSaved):
+			a.Log("Warning: " + err.Error())
+		case err != nil:
 			a.Log("Error fetching config: " + err.Error())
 			return
-		}
-
-		err = a.configFetcher.SetSubscriptionURL(url)
-		if err != nil {
-			a.Log("Warning: Could not save subscription URL: " + err.Error())
 		}
 
 		a.configWatcher.UpdateURL(url)
@@ -35,6 +38,8 @@ func (a *App) handleUpdateConfig() {
 }
 
 func (a *App) loadAppConfig() {
+	// What go-sing finds wrong with its settings file, now or later, goes to the log.
+	a.configFetcher.OnSettingsDamage(func(damage string) { a.Log("Warning: " + damage) })
 	appConfig, err := a.configFetcher.LoadAppConfig()
 	if err != nil {
 		a.Log("Warning: Could not read the saved settings: " + err.Error())
@@ -50,6 +55,9 @@ func (a *App) followSubscription(url string) {
 	a.configWatcher.UpdateURL(url)
 	go func() {
 		changed, err := a.configFetcher.FetchConfig(url)
+		if errors.Is(err, config.ErrSuperseded) {
+			return
+		}
 		if err != nil {
 			a.Log("Error auto-fetching sing-box config: " + err.Error())
 			return
@@ -61,6 +69,10 @@ func (a *App) followSubscription(url string) {
 func (a *App) adoptDefaultSubscription(delivery *config.DeliveryConfig) {
 	url := delivery.DefaultSubscriptionURL
 	adopted, err := a.configFetcher.AdoptDefaultSubscriptionURL(url)
+	if errors.Is(err, config.ErrSettingsLost) {
+		a.refusedDefault.Do(func() { a.Log("The default subscription was not set up: " + err.Error()) })
+		return
+	}
 	if err != nil {
 		a.Log("Warning: Could not save subscription URL: " + err.Error())
 		return
