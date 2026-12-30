@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -225,5 +226,87 @@ func TestLogFileThatGrowsLargeIsStartedAnew(t *testing.T) {
 	}
 	if total != 2500 {
 		t.Errorf("the logs hold %d bytes together, want all 2500", total)
+	}
+}
+
+// clock is a time that the test moves on by hand.
+func clock(t *testing.T) func(time.Duration) {
+	t.Helper()
+	before := now
+	t.Cleanup(func() { now = before })
+	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	now = func() time.Time { return at }
+	return func(later time.Duration) { at = at.Add(later) }
+}
+
+func TestLogFileCarriesOnAfterItCouldNotBeWritten(t *testing.T) {
+	wait := clock(t)
+	path := filepath.Join(t.TempDir(), "sing-box.log")
+	log, err := openLogFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	log.WriteLine("before")
+	log.Flush()
+
+	// A handle that stops working is what a full disk or a vanished drive looks like to the writer.
+	log.file.Close()
+	log.WriteLine("lost")
+	log.Flush()
+	log.WriteLine("lost as well, as the file rests")
+	wait(reopenDelay)
+	log.WriteLine("after")
+	log.Flush()
+
+	content, _ := os.ReadFile(path)
+	lines := strings.Split(strings.TrimSpace(string(content)), "\n")
+	if len(lines) != 3 || lines[0] != "before" || !strings.HasPrefix(lines[1], "[Lines are missing here") || lines[2] != "after" {
+		t.Errorf("the log holds %q, want the line before, a note about the lost ones, and the line after", lines)
+	}
+}
+
+func TestLogFileCarriesOnAfterARotationThatFailed(t *testing.T) {
+	defer func(size int64) { maxLogSize = size }(maxLogSize)
+	maxLogSize = 100
+	wait := clock(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sing-box.log")
+	log, err := openLogFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	line := strings.Repeat("x", 99)
+	log.WriteLine(line)
+	log.WriteLine(line)
+	log.Flush()
+
+	// The new log cannot be opened, as on a full disk or while a backup program holds the folder.
+	defer func(open func(string) (*os.File, error)) { openForAppend = open }(openForAppend)
+	open := openForAppend
+	openForAppend = func(string) (*os.File, error) { return nil, errors.New("refused by the test") }
+	log.WriteLine("lost when the log was moved aside")
+	wait(reopenDelay)
+	log.WriteLine("lost as the log still cannot be opened")
+
+	openForAppend = open
+	wait(reopenDelay)
+	log.WriteLine("after")
+	log.Flush()
+
+	content, _ := os.ReadFile(path)
+	lines := strings.Split(strings.TrimSpace(string(content)), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "[Lines are missing here") || !strings.Contains(lines[0], "refused by the test") || lines[1] != "after" {
+		t.Errorf("the new log holds %q, want a note about the lost lines and the line after", lines)
+	}
+	names := logNames(t, dir)
+	for _, name := range names {
+		if content, _ := os.ReadFile(filepath.Join(dir, name)); strings.Contains(string(content), "lost") {
+			t.Errorf("%s holds a line that go-sing could not have written:\n%s", name, content)
+		}
+	}
+	if len(names) != 2 {
+		t.Errorf("the folder holds %q, want the new log and the one that was moved aside", names)
 	}
 }
