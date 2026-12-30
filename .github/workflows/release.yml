@@ -1,0 +1,87 @@
+name: release
+
+# Builds go-sing.exe from a tag that is pushed, such as v1.2.1, and puts it into a
+# draft release, which a person checks and publishes. The program comes from the
+# tagged source alone, built by the newest Go of the version that go.mod names,
+# without the paths of the machine that built it (-trimpath) and without debug
+# symbols; the release notes give its SHA-256.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+# Naming the shell makes a step fail when any command of a pipeline fails.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Check that the tag is the version in the source
+        id: version
+        run: |
+          version="$(sed -n 's/^const Number = "\(.*\)"$/\1/p' internal/appversion/appversion.go)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::the tag $GITHUB_REF_NAME does not match the version in internal/appversion/appversion.go, $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install the tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+          go install fyne.io/tools/cmd/fyne@v1.7.5
+
+      - name: Test
+        run: go test -count=1 ./config/... ./vpn/... ./internal/...
+
+      # Only this test of those that download: the one of earlier releases' delivery config is for unit.yml to
+      # report, and must not hold up the release that would help.
+      - name: Check the sing-box archive that the built-in delivery config names
+        env:
+          GO_SING_NETWORK_TESTS: '1'
+        run: go test -count=1 -run '^TestBuiltInArchiveMatchesItsChecksum$' ./config/
+
+      - name: Build
+        env:
+          CGO_ENABLED: '1'
+          GOOS: windows
+          GOARCH: amd64
+          CC: x86_64-w64-mingw32-gcc
+          # fyne passes every -ldflags= of GOFLAGS on to the build, and the rest stays in GOFLAGS.
+          GOFLAGS: -trimpath -ldflags=-s -ldflags=-w
+        run: |
+          fyne package -os windows -icon Icon.png -name go-sing -app-version "${{ steps.version.outputs.version }}"
+          test -f go-sing.exe
+          go version -m go-sing.exe | tee build-info.txt
+          # A build whose source differs from the tag says so in its build information.
+          if grep -q 'vcs.modified=true' build-info.txt; then
+            echo "::error::go-sing.exe was built from a source that differs from the tag"
+            exit 1
+          fi
+
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sum="$(sha256sum go-sing.exe | cut -d' ' -f1)"
+          go_version="$(go env GOVERSION)"
+          {
+            echo "go-sing.exe, built by the [release workflow](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) from $GITHUB_REF_NAME ($GITHUB_SHA) with $go_version."
+            echo
+            echo "SHA-256: \`$sum\`"
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" go-sing.exe --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md

@@ -1,2 +1,13 @@
 .vm/
 __pycache__/
+
+# What a go-sing that runs from the source folder makes beside itself, and what a build leaves.
+go-sing-data/
+*.exe
+
+# fyne package puts these into the source folder while it builds. Were they not ignored, Go would record the build
+# as one of a source with changes (vcs.modified=true).
+fyne.syso
+fyne_metadata_init.go
+FyneApp.ico
+*.exe.manifest
