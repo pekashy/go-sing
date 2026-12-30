@@ -30,6 +30,8 @@ func (a *App) setupUI() {
 	})
 
 	a.vpnController.OnChange(func() { a.onUI(a.updateButtonStates) })
+	// Traffic goes past the VPN from now on, which a user whose window is closed would not see.
+	a.vpnController.OnLost(func() { a.onUI(a.showWindow) })
 	a.vpnController.OnDeliveryConfig(a.adoptDefaultSubscription)
 	a.configWatcher = config.NewWatcher(a.configFetcher, a, func() { a.configSaved(true) })
 	a.configWatcher.Start()
@@ -117,7 +119,7 @@ func (a *App) updateButtonStates() {
 	stopEnabled := status.State == vpn.Starting || status.State == vpn.Running
 	setEnabled(a.startBtn, startEnabled)
 	setEnabled(a.stopBtn, stopEnabled)
-	a.updateTrayItems(label, startEnabled, stopEnabled)
+	a.updateTrayItems(label, startEnabled, stopEnabled, status.State)
 }
 
 // The Start button doubles as the status display.
@@ -128,7 +130,7 @@ func startButton(status vpn.Status, haveConfig func() bool) (label string, enabl
 	case status.State == vpn.Stopping:
 		return "Stopping...", false
 	case status.State == vpn.Running:
-		return "Start", false
+		return "Connected", false
 	case status.SingBox == vpn.Checking:
 		return "Initializing...", false
 	case status.SingBox == vpn.NoDataFolder:

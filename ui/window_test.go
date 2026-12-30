@@ -26,7 +26,7 @@ func TestStartButton(t *testing.T) {
 	for _, session := range []struct {
 		state vpn.State
 		label string
-	}{{vpn.Starting, "Starting..."}, {vpn.Running, "Start"}, {vpn.Stopping, "Stopping..."}} {
+	}{{vpn.Starting, "Starting..."}, {vpn.Running, "Connected"}, {vpn.Stopping, "Stopping..."}} {
 		for _, singBox := range []vpn.Availability{vpn.Checking, vpn.Missing, vpn.Installed, vpn.NoDataFolder} {
 			for _, haveConfig := range []bool{false, true} {
 				cases = append(cases, struct {

@@ -162,9 +162,15 @@ func TestEndingTheSupervisorEndsTheVPN(t *testing.T) {
 	modes(t, func(t *testing.T, elevated bool) {
 		s := newScenario(t, elevated)
 		app := s.installed(fakeConfig("supervisor-ended", nil))
+		window := app.waitWindow(true, 20*time.Second)
 		app.mustPress("start")
 		s.waitSingBoxRunning()
 		app.waitRunning()
+		// Most users close the window while the VPN runs, and go-sing carries on in the notification area.
+		if err := admin.CloseWindow(window.Handle); err != nil {
+			t.Fatal(err)
+		}
+		app.waitWindow(false, 10*time.Second)
 
 		var supervisors []Process
 		for _, process := range processesNamed(t, goSingExe) {
@@ -180,8 +186,11 @@ func TestEndingTheSupervisorEndsTheVPN(t *testing.T) {
 		}
 
 		s.waitNoSingBox("sing-box should not outlive the process that runs it")
+		// go-sing has no kill switch: traffic goes past the VPN now, which the user must not miss.
+		app.waitWindow(true, 10*time.Second)
 		app.waitStopped()
 		app.waitForLog("VPN connection lost", 10*time.Second)
+		app.waitForLog("outside the VPN", 10*time.Second)
 
 		app.mustPress("start")
 		s.waitSingBoxRunning()

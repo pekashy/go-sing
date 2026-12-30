@@ -156,7 +156,7 @@ func TestTrayMenuWhereWindowsIsNotSetToEnglish(t *testing.T) {
 	for _, item := range state.Tray {
 		labels = append(labels, item.Label)
 	}
-	if got, want := strings.Join(labels, " | "), "Show | Start VPN | Stop VPN | Quit"; got != want {
+	if got, want := strings.Join(labels, " | "), "Show | Start VPN (Connected) | Stop VPN | Quit"; got != want {
 		t.Errorf("the tray menu reads %q, want %q", got, want)
 	}
 

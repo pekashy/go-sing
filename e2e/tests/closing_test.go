@@ -273,7 +273,9 @@ func TestRelaunchAfterBeingKilledRegainsControl(t *testing.T) {
 		again := s.launch()
 		state := again.waitForState("the new go-sing should offer either Start or Stop", 60*time.Second, func(state State) (bool, string) {
 			start, stop := state.Button("start"), state.Button("stop")
-			return start.Text == "Start" && start.Enabled != stop.Enabled,
+			stopped := start.Text == "Start" && start.Enabled && !stop.Enabled
+			running := start.Text == connected && !start.Enabled && stop.Enabled
+			return stopped || running,
 				fmt.Sprintf("Start reads %q enabled=%v, Stop enabled=%v", start.Text, start.Enabled, stop.Enabled)
 		})
 		if state.Button("stop").Enabled {

@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/test"
 )
 
 func TestLogBookKeepsTheNewestLines(t *testing.T) {
@@ -130,5 +133,45 @@ func TestLogBookCutsLongLinesBetweenCharacters(t *testing.T) {
 	line := book.text()
 	if !utf8.ValidString(line) || !strings.HasSuffix(line, "я ...") || len(line) != maxLineLength-1+4 {
 		t.Errorf("a long line became %d bytes, valid=%v, ending %q", len(line), utf8.ValidString(line), line[len(line)-8:])
+	}
+}
+
+func TestLogViewFollowsItsEnd(t *testing.T) {
+	test.NewApp()
+	a := &App{}
+	a.logsText = newLineView()
+	a.logsScroll = a.logsText.scroll
+	window := test.NewWindow(a.logsScroll)
+	defer window.Close()
+	window.Resize(fyne.NewSize(400, 300))
+
+	// What the window's canvas does in the frame after a refresh: it lays the scroll out again when the smallest size
+	// of its content has changed, which the test's canvas does not do by itself.
+	frame := func() { test.WidgetRenderer(a.logsScroll).Layout(a.logsScroll.Size()) }
+	end := func() float32 { return max(0, a.logsScroll.Content.MinSize().Height-a.logsScroll.Size().Height) }
+	n := 0
+	add := func(count int) {
+		for i := 0; i < count; i++ {
+			n++
+			a.logs.add(fmt.Sprintf("[12:00:%02d] line %d", n%60, n), false)
+		}
+		a.drawLogs()
+		frame()
+	}
+
+	add(5)
+	for _, more := range []int{40, 10, 10} {
+		add(more)
+		if a.logsScroll.Offset.Y < end()-1 {
+			t.Fatalf("with %d lines the view shows them from %v down, and its end from %v down", n, a.logsScroll.Offset.Y, end())
+		}
+	}
+
+	// A view that the user has scrolled up stays where it is.
+	a.logsScroll.ScrollToTop()
+	frame()
+	add(10)
+	if a.logsScroll.Offset.Y != 0 {
+		t.Errorf("a view that was scrolled to its top moved to %v when lines came", a.logsScroll.Offset.Y)
 	}
 }

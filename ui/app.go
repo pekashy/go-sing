@@ -10,6 +10,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/widget"
 	"fyne.io/systray"
 )
@@ -32,9 +33,15 @@ type App struct {
 	configFetcher *config.Fetcher
 	vpnController *vpn.Controller
 	configWatcher *config.Watcher
+	desk          desktop.App
 	trayMenu      *fyne.Menu
 	trayStartItem *fyne.MenuItem
 	trayStopItem  *fyne.MenuItem
+	// trayIconOn shows a connected VPN in the notification area, trayIconOff one that is not.
+	trayIconOn    fyne.Resource
+	trayIconOff   fyne.Resource
+	trayConnected bool
+	trayTooltip   string
 	hidden        bool
 	// closing tells the background goroutines that the window is going away.
 	closing  atomic.Bool

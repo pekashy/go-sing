@@ -6,6 +6,8 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -271,4 +273,84 @@ func lineViewWrapsAsTheToolkitDoes(t *testing.T) {
 	test.ApplyTheme(t, otherFont{fyne.CurrentApp().Settings().Theme()})
 	view.Refresh()
 	check(view, 89)
+}
+
+// A minimised window leaves the view no width. Wrapping its lines for that would make a row of every character, which
+// took seconds with a full log, and the view would be wrapped once more when the window comes back.
+func TestMinimisedViewKeepsItsRows(t *testing.T) {
+	test.NewApp()
+	view := newLineView()
+	pad := theme.InnerPadding()
+	view.Resize(fyne.NewSize(400, 300))
+	view.setLines(viewLines())
+	before := strings.Join(view.rows, "\x00")
+
+	for _, width := range []float32{0, 2 * pad} {
+		view.Resize(fyne.NewSize(width, 300))
+		view.Refresh()
+		if got := strings.Join(view.rows, "\x00"); got != before {
+			t.Errorf("at a width of %v the view has %d rows, want the %d it had", width, len(view.rows), len(strings.Split(before, "\x00")))
+		}
+	}
+	// What arrives meanwhile is wrapped for the width that the view will have again.
+	lines := append(viewLines(), "a line that arrived while the window was minimised")
+	view.setLines(lines)
+	view.Resize(fyne.NewSize(400, 300))
+	reference := newLineView()
+	reference.Resize(fyne.NewSize(400, 300))
+	reference.setLines(lines)
+	if got, want := strings.Join(view.rows, "\x00"), strings.Join(reference.rows, "\x00"); got != want || !strings.HasPrefix(got, before) {
+		t.Errorf("after the window came back the view has %d rows, want %d", len(view.rows), len(reference.rows))
+	}
+
+	if rows := wrap("no room", 0, func(text []rune) float32 { return float32(len(text)) }); len(rows) != 1 || rows[0] != "no room" {
+		t.Errorf("at no width a line is wrapped into %q, want it as it is", rows)
+	}
+}
+
+func TestVeryLongLineIsWrappedQuickly(t *testing.T) {
+	test.NewApp()
+	var words []string
+	for i := 0; i < 2000; i++ {
+		words = append(words, []string{"кириллица", "word", "inbound/tun[tun-in]:", "awordthatistoolongforthewidthofthewindow"}[i%4])
+	}
+	line := strings.Join(words, " ")
+	view := newLineView()
+	view.Resize(fyne.NewSize(400, 300))
+
+	// Before the line was cut into pieces, its wrapping took about 20 seconds on a small PC.
+	limit := 5 * time.Second
+	if raceDetector {
+		limit *= 10
+	}
+	began := time.Now()
+	view.setLines([]string{"before", line, "after"})
+	if took := time.Since(began); took > limit {
+		t.Errorf("a line of %d characters took %v to wrap", utf8.RuneCountInString(line), took)
+	}
+	noSpaces := func(text string) string { return strings.Join(strings.Fields(text), "") }
+	if got := noSpaces(strings.Join(view.rows, "")); got != noSpaces("before"+line+"after") {
+		t.Errorf("the rows do not hold all of the line: %d characters of %d", utf8.RuneCountInString(got), utf8.RuneCountInString(noSpaces("before"+line+"after")))
+	}
+	for _, row := range view.rows {
+		if width := fyne.MeasureText(row, view.textSize, monospace).Width; width > view.width && utf8.RuneCountInString(row) > 1 {
+			t.Fatalf("the row %q is %v wide, more than the view's %v", row, width, view.width)
+		}
+	}
+}
+
+func TestPiecesAreCutBetweenCharacters(t *testing.T) {
+	line := "a" + strings.Repeat("я", 2*longestPiece+500)
+	cut := pieces(line)
+	if len(cut) != 3 || strings.Join(cut, "") != line {
+		t.Fatalf("a line of %d characters was cut into %d pieces that hold %d characters", utf8.RuneCountInString(line), len(cut), utf8.RuneCountInString(strings.Join(cut, "")))
+	}
+	for i, piece := range cut {
+		if !utf8.ValidString(piece) || (i < 2 && utf8.RuneCountInString(piece) != longestPiece) {
+			t.Errorf("piece %d has %d characters, valid=%v", i, utf8.RuneCountInString(piece), utf8.ValidString(piece))
+		}
+	}
+	if short := strings.Repeat("я", longestPiece); len(pieces(short)) != 1 {
+		t.Errorf("a line of exactly %d characters was cut", longestPiece)
+	}
 }
