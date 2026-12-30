@@ -13,6 +13,8 @@ import (
 type AppConfig struct {
 	SubscriptionURL       string `json:"subscription_url"`
 	CurrentSingBoxVersion string `json:"current_sing_box_version"`
+	// OlderSeen is the number of the last go-sing that go-sing's installer stopped and this one has dealt with.
+	OlderSeen int64 `json:"older_seen,omitempty"`
 }
 
 // damagedSuffix names the copy of a settings file that go-sing could not read, which it keeps for the user. Later
