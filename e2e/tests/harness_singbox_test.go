@@ -23,8 +23,23 @@ type launchRecord struct {
 	ExeSize        int64    `json:"exe_size"`
 }
 
+// singBoxDir is the folder of sing-box.exe: go-sing's data folder, or the folder of a go-sing that its installer put in place.
+func (s *scenario) singBoxDir() string {
+	if s.setup != nil && s.setup.current {
+		return s.setup.programs
+	}
+	return s.dataDir
+}
+
+func (s *scenario) singBoxLog() string {
+	if s.setup != nil && s.setup.current {
+		return filepath.Join(s.setup.shared, "logs", "sing-box.log")
+	}
+	return filepath.Join(s.dataDir, "logs", "sing-box.log")
+}
+
 func (s *scenario) launches() []launchRecord {
-	files, _ := filepath.Glob(filepath.Join(s.dataDir, "fakebox", "*.json"))
+	files, _ := filepath.Glob(filepath.Join(s.singBoxDir(), "fakebox", "*.json"))
 	var records []launchRecord
 	for _, file := range files {
 		var record launchRecord
@@ -37,7 +52,7 @@ func (s *scenario) launches() []launchRecord {
 
 func (s *scenario) singBoxes() []Process {
 	s.t.Helper()
-	return processesAt(s.t, filepath.Join(s.dataDir, singBoxExe))
+	return processesAt(s.t, filepath.Join(s.singBoxDir(), singBoxExe))
 }
 
 func processesAt(t *testing.T, path string) []Process {

@@ -80,6 +80,20 @@ fetch "https://github.com/pekashy/go-sing/releases/download/v1.1/go-sing.exe" "$
 sha_check 256 "$RELEASE11_SHA256" "$release11"
 cp "$release11" "$stage/go-sing-1.1.exe"
 
+# --- go-sing's installer: what it is made of, and Inno Setup, which makes it in the VM ---
+# INNO_VERSION and INNO_SHA256, which the release workflow reads from the same file.
+. "$REPO_DIR/installer/inno-setup.env"
+inno="$DL_DIR/innosetup-$INNO_VERSION.exe"
+fetch "https://github.com/jrsoftware/issrc/releases/download/is-${INNO_VERSION//./_}/innosetup-$INNO_VERSION.exe" "$inno"
+sha_check 256 "$INNO_SHA256" "$inno"
+cp "$inno" "$stage/innosetup.exe"
+# The sing-box that a release would bring, which is the one that delivery/delivery_config.json names.
+python3 "$REPO_DIR/installer/stage.py" "$stage/pack" --cache "$DL_DIR"
+mkdir "$stage/installer"
+cp -r "$REPO_DIR/installer/go-sing.iss" "$REPO_DIR/installer/installed.txt" "$REPO_DIR/installer/licenses" "$stage/installer/"
+app_version="$(sed -n 's/^const Number = "\(.*\)"$/\1/p' "$REPO_DIR/internal/appversion/appversion.go")"
+[ -n "$app_version" ] || die "internal/appversion/appversion.go does not tell go-sing's version"
+
 # --- the VM -----------------------------------------------------------------------------
 if [ -n "${GOSING_VM_REUSE:-}" ] && vm_running; then
     log "using the running VM"
@@ -130,7 +144,7 @@ agent_pid=$!
 scale="${GOSING_E2E_SCALE:-1}"
 [ "$QEMU_ACCEL" = tcg ] && [ -z "${GOSING_E2E_SCALE:-}" ] && scale=10
 
-cp "$VM_LIB_DIR/start-tests.ps1" "$VM_LIB_DIR/follow-tests.ps1" "$stage/"
+cp "$VM_LIB_DIR/start-tests.ps1" "$VM_LIB_DIR/follow-tests.ps1" "$VM_LIB_DIR/build-installers.ps1" "$stage/"
 # Not in the stage, which is copied into the VM.
 follow_log="$stage.follow.log"
 : > "$stage/done.txt"
@@ -172,6 +186,9 @@ run_part() {
             Remove-Item C:\e2e\bin, C:\e2e\work, C:\e2e\results -Recurse -Force -ErrorAction SilentlyContinue
             New-Item -ItemType Directory -Force C:\e2e\bin, C:\e2e\work, C:\e2e\results | Out-Null'
     vm_scp_to "$stage"/* 'C:/e2e/bin/'
+
+    log "building go-sing's installers in the VM"
+    vm_ssh "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\e2e\\bin\\build-installers.ps1 -Version $app_version"
 
     log "running the tests (log: $results/test.log)"
     vm_ssh 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\e2e\bin\start-tests.ps1'

@@ -40,6 +40,8 @@ type scenario struct {
 	app         *App
 	launched    []*App
 	pictured    bool
+	// setup is set in a test that runs go-sing's installer.
+	setup *installation
 }
 
 var unsafeInName = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
@@ -106,6 +108,12 @@ func newScenarioIn(t *testing.T, elevated bool, kind dirKind) *scenario {
 				s.reportFailure()
 			}
 			s.endRunOnSpoiledMachine(left, true)
+		}
+		// The machine has one Program Files for all tests, so what a test installed there goes with the test.
+		if s.setup != nil {
+			if left := s.setup.sweep(); left != "" {
+				t.Errorf("what the test installed cannot be removed: %s", left)
+			}
 		}
 		content.Close()
 		if !t.Failed() {
@@ -313,8 +321,11 @@ func (s *scenario) reportFailure() {
 			t.Logf("another go-sing of this test (pid %d) crashed:\n%s", app.PID, indent(crash))
 		}
 	}
-	if log, err := os.ReadFile(filepath.Join(s.dataDir, "logs", "sing-box.log")); err == nil && len(log) > 0 {
-		t.Logf("logs\\sing-box.log:\n%s", indent(lastLines(string(log), 20)))
+	if log, err := os.ReadFile(s.singBoxLog()); err == nil && len(log) > 0 {
+		t.Logf("%s:\n%s", s.singBoxLog(), indent(lastLines(string(log), 20)))
+	}
+	if s.setup != nil {
+		s.setup.reportFailure()
 	}
 	if processes, err := admin.Processes(); err == nil {
 		var lines []string

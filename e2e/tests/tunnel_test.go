@@ -13,7 +13,6 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -129,7 +128,7 @@ func (ts *tunnelScenario) startBy(press func()) {
 var singBoxLogLine = regexp.MustCompile(`(\d\d:\d\d:\d\d) (\w+) \[(\d+) ([^\]]*)\] (.*)$`)
 
 func (ts *tunnelScenario) storyOf(local string) []string {
-	log, _ := os.ReadFile(filepath.Join(ts.dataDir, "logs", "sing-box.log"))
+	log, _ := os.ReadFile(ts.singBoxLog())
 	lines := strings.Split(strings.ReplaceAll(string(log), "\r", ""), "\n")
 	number := ""
 	for _, line := range lines {
