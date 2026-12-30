@@ -16,12 +16,18 @@ import (
 )
 
 // The tests run without administrator rights, as a user's programs do; whatever needs those rights goes to a second, elevated copy of the test program, the agent.
+// A test that needs a second user of the machine has a third copy run as that user.
 type Sys interface {
 	Spawn(request SpawnRequest) (uint32, error)
 	Wait(pid uint32, timeout time.Duration) (WaitResult, error)
+	// Adopt lets Wait follow a process that another program started.
+	Adopt(pid uint32) error
 	Kill(pid uint32) error
 	Processes() ([]Process, error)
 	Windows() ([]Window, error)
+	// ChildWindows lists the controls in a window: its buttons, its texts.
+	ChildWindows(handle uintptr) ([]Window, error)
+	PressButton(handle uintptr) error
 	CloseWindow(handle uintptr) error
 	MinimizeWindow(handle uintptr) error
 	WindowResponds(handle uintptr, timeout time.Duration) (bool, error)
@@ -39,9 +45,14 @@ func (s *localSys) Spawn(request SpawnRequest) (uint32, error) { return s.table.
 func (s *localSys) Wait(pid uint32, timeout time.Duration) (WaitResult, error) {
 	return s.table.wait(pid, timeout)
 }
-func (s *localSys) Kill(pid uint32) error                  { return killProcess(pid) }
-func (s *localSys) Processes() ([]Process, error)          { return listProcesses() }
-func (s *localSys) Windows() ([]Window, error)             { return listWindows(), nil }
+func (s *localSys) Adopt(pid uint32) error           { return s.table.adopt(pid) }
+func (s *localSys) Kill(pid uint32) error            { return killProcess(pid) }
+func (s *localSys) Processes() ([]Process, error)    { return listProcesses() }
+func (s *localSys) Windows() ([]Window, error)       { return listWindows(), nil }
+func (s *localSys) PressButton(handle uintptr) error { return pressButton(handle) }
+func (s *localSys) ChildWindows(handle uintptr) ([]Window, error) {
+	return childWindows(handle), nil
+}
 func (s *localSys) CloseWindow(handle uintptr) error       { return closeWindow(handle) }
 func (s *localSys) MinimizeWindow(handle uintptr) error    { return minimizeWindow(handle) }
 func (s *localSys) SetConsentPrompt(prompt bool) error     { return setConsentPrompt(prompt) }
@@ -104,9 +115,15 @@ func serveCall[Request, Response any](mux *http.ServeMux, token, path string, ha
 	})
 }
 
-func runAgent(address, token string, parentPID uint32) error {
-	if !isElevated() {
-		return fmt.Errorf("the agent was started without administrator rights")
+// runAgent serves the tests as administrator, or, with asUser, as the other user that it was started as.
+func runAgent(address, token string, parentPID uint32, asUser bool) error {
+	if !asUser {
+		if !isElevated() {
+			return fmt.Errorf("the agent was started without administrator rights")
+		}
+		// Without it, the processes of another user that a test started stay closed to the agent, which ends
+		// whatever a test left.
+		enableDebugPrivilege()
 	}
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
@@ -125,6 +142,9 @@ func runAgent(address, token string, parentPID uint32) error {
 	})
 	serveCall(mux, token, "/spawn", sys.Spawn)
 	serveCall(mux, token, "/wait", func(r waitRequest) (WaitResult, error) { return sys.Wait(r.PID, r.Timeout) })
+	serveCall(mux, token, "/adopt", func(r pidRequest) (empty, error) { return empty{}, sys.Adopt(r.PID) })
+	serveCall(mux, token, "/child-windows", func(r handleRequest) ([]Window, error) { return sys.ChildWindows(r.Handle) })
+	serveCall(mux, token, "/press-button", func(r handleRequest) (empty, error) { return empty{}, sys.PressButton(r.Handle) })
 	serveCall(mux, token, "/kill", func(r pidRequest) (empty, error) { return empty{}, sys.Kill(r.PID) })
 	serveCall(mux, token, "/processes", func(empty) ([]Process, error) { return sys.Processes() })
 	serveCall(mux, token, "/windows", func(empty) ([]Window, error) { return sys.Windows() })
@@ -229,8 +249,22 @@ func (s *remoteSys) Wait(pid uint32, timeout time.Duration) (WaitResult, error) 
 	}
 }
 
+func (s *remoteSys) Adopt(pid uint32) error {
+	_, err := callAgent[pidRequest, empty](s, "/adopt", pidRequest{PID: pid})
+	return err
+}
+
 func (s *remoteSys) Kill(pid uint32) error {
 	_, err := callAgent[pidRequest, empty](s, "/kill", pidRequest{PID: pid})
+	return err
+}
+
+func (s *remoteSys) ChildWindows(handle uintptr) ([]Window, error) {
+	return callAgent[handleRequest, []Window](s, "/child-windows", handleRequest{Handle: handle})
+}
+
+func (s *remoteSys) PressButton(handle uintptr) error {
+	_, err := callAgent[handleRequest, empty](s, "/press-button", handleRequest{Handle: handle})
 	return err
 }
 
@@ -304,13 +338,21 @@ func startAgent() (*remoteSys, error) {
 		token:  token,
 		client: &http.Client{Timeout: 60 * time.Second},
 	}
-	deadline := time.Now().Add(60 * time.Second)
+	if err := agent.awaitPing(60 * time.Second); err != nil {
+		return nil, fmt.Errorf("the elevated agent did not come up: %w", err)
+	}
+	return agent, nil
+}
+
+func (s *remoteSys) awaitPing(patience time.Duration) error {
+	deadline := time.Now().Add(patience)
 	for {
-		if _, err = callAgent[empty, empty](agent, "/ping", empty{}); err == nil {
-			return agent, nil
+		_, err := callAgent[empty, empty](s, "/ping", empty{})
+		if err == nil {
+			return nil
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("the elevated agent did not come up: %w", err)
+			return err
 		}
 		time.Sleep(300 * time.Millisecond)
 	}

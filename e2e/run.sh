@@ -175,8 +175,10 @@ quiet_limit="$(awk -v scale="$scale" 'BEGIN { printf "%d", (10 + 5) * 60 * scale
 run_part() {
     {
         # In this mode a subtest's result is in the log when the subtest ends, so a run that is cut short keeps it.
+        # The password is the one that autounattend.xml gives the machine's user, which some tests type in.
         printf '%s ' -test.v=test2json -test.timeout=180m \
-            '-e2e.log=C:\e2e\results\test.log' "-e2e.host=http://10.0.2.2:$agent_port" "-e2e.scale=$scale"
+            '-e2e.log=C:\e2e\results\test.log' "-e2e.host=http://10.0.2.2:$agent_port" "-e2e.scale=$scale" \
+            "-e2e.password=$VM_PASSWORD"
         if [ -s "$stage/done.txt" ]; then
             printf '%s ' '-e2e.done=C:\e2e\bin\done.txt'
         fi
@@ -187,6 +189,8 @@ run_part() {
     log "copying the programs into the VM"
     vm_ssh 'Stop-ScheduledTask -TaskName gosing-e2e -ErrorAction SilentlyContinue
             Get-Process e2e.test, go-sing, sing-box, fakebox -ErrorAction SilentlyContinue | Stop-Process -Force
+            # A wizard of the installer that a run left open holds the file that is to be built anew.
+            Get-Process go-sing-*-setup*, unins000, _iu* -ErrorAction SilentlyContinue | Stop-Process -Force
             Start-Sleep -Seconds 1
             Remove-Item C:\e2e\bin, C:\e2e\work, C:\e2e\results -Recurse -Force -ErrorAction SilentlyContinue
             New-Item -ItemType Directory -Force C:\e2e\bin, C:\e2e\work, C:\e2e\results | Out-Null'

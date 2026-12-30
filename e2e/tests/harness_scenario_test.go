@@ -40,6 +40,9 @@ type scenario struct {
 	app         *App
 	launched    []*App
 	pictured    bool
+	// reported is set once the test's failure is reported, which a cleanup that runs before the scenario's own may
+	// do: one that ends the programs of another user.
+	reported bool
 	// setup is set in a test that runs go-sing's installer.
 	setup *installation
 }
@@ -298,6 +301,10 @@ func (s *scenario) pictureAlways() {
 }
 
 func (s *scenario) reportFailure() {
+	if s.reported {
+		return
+	}
+	s.reported = true
 	t := s.t
 	if s.pictured {
 		host.screenshot(s.name + "__failed")

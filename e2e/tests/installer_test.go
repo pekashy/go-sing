@@ -94,8 +94,25 @@ func (i *installation) uninstaller() string {
 	return filepath.Join(i.programs, "unins000.exe")
 }
 
+// endInstallers ends what a test left of the installer and the uninstaller, as a wizard that waits for a press.
+func endInstallers() {
+	processes, err := admin.Processes()
+	if err != nil {
+		return
+	}
+	for _, process := range processes {
+		name := strings.ToLower(process.Name)
+		// Setup unpacks itself as go-sing-<version>-setup.tmp, and the uninstaller copies itself as _iu<letters>.tmp.
+		if name == "unins000.exe" || (strings.HasPrefix(name, "_iu") && strings.HasSuffix(name, ".tmp")) ||
+			(strings.HasPrefix(name, "go-sing-") && (strings.HasSuffix(name, "-setup.exe") || strings.HasSuffix(name, "-setup.tmp"))) {
+			admin.Kill(process.PID)
+		}
+	}
+}
+
 // sweep takes go-sing off the machine, whatever a test made of it, and says what is still there.
 func (i *installation) sweep() (left string) {
+	endInstallers()
 	if _, err := os.Stat(i.uninstaller()); err == nil {
 		i.run(i.uninstaller(), "sweep")
 	}
@@ -535,14 +552,21 @@ func (i *installation) assertTookOver(app *App, oldDir, subscription string) {
 
 func (i *installation) assertNoted(oldDir string) {
 	i.t.Helper()
+	i.assertNotedOf(oldDir, i.user)
+}
+
+// assertNotedOf checks that the installer noted the go-sing in oldDir as one of that user, by their security
+// identifier, and no other.
+func (i *installation) assertNotedOf(oldDir, user string) {
+	i.t.Helper()
 	data, err := os.ReadFile(filepath.Join(i.shared, "older.json"))
 	if err != nil {
 		i.t.Fatalf("the installer left no note about the go-sing that it stopped: %v", err)
 	}
 	var note olderNote
 	if err := json.Unmarshal(data, &note); err != nil || len(note.Found) != 1 ||
-		!samePath(note.Found[0].Program, filepath.Join(oldDir, goSingExe)) || note.Found[0].User != i.user {
-		i.t.Fatalf("the installer's note is %s (%v), want the go-sing in %s of the user %s", data, err, oldDir, i.user)
+		!samePath(note.Found[0].Program, filepath.Join(oldDir, goSingExe)) || note.Found[0].User != user {
+		i.t.Fatalf("the installer's note is %s (%v), want the go-sing in %s of the user %s", data, err, oldDir, user)
 	}
 }
 
@@ -665,6 +689,62 @@ func TestInstallerReplacesGoSing11WithItsVPNUp(t *testing.T) {
 		t.Errorf("go-sing fetched the default subscription, although it took over the one of go-sing 1.1")
 	}
 	i.assertSharedClosed()
+}
+
+// A user of go-sing 1.1 may have quit it with the VPN up, which 1.1 leaves running. The installer ends that VPN, so
+// that the installed go-sing can start its own, and takes nothing over: no go-sing ran, so none is noted, and 1.1's
+// folder stays as it is. The user enters their subscription in the installed go-sing, as the README says.
+func TestInstallerEndsTheVPNThatAQuitGoSing11Left(t *testing.T) {
+	u := newUpgrade(t, true)
+	i := newInstallation(u.scenario)
+	leftover := u.start11()
+	u.quit11()
+	if !u.runs(leftover) {
+		t.Fatalf("the sing-box that go-sing 1.1 started (pid %d) should outlive it", leftover.PID)
+	}
+	u.waitTrafficFlows()
+	oldDir := u.dir
+	held := strings.Join(entries(t, u.dataDir), " ")
+
+	i.install(setupRealFolder)
+	if u.runs(leftover) {
+		t.Errorf("the sing-box that go-sing 1.1 left still runs after the installer (pid %d)", leftover.PID)
+	}
+	u.eventually("the address behind the VPN should be out of reach once the installer ended that sing-box", 20*time.Second, func() (bool, string) {
+		body, err := fetch("http://"+tunnelWeb+"/", scaled(3*time.Second))
+		return err != nil, "it still answers: " + body
+	})
+	if _, err := os.Stat(filepath.Join(i.shared, "older.json")); err == nil {
+		t.Errorf("the installer noted a go-sing down that did not run: %s", i.asAdmin(filepath.Join(i.shared, "older.json")))
+	}
+	if _, err := os.Stat(filepath.Join(oldDir, goSingExe)); err != nil {
+		t.Errorf("the installer removed go-sing 1.1 from %s: %v", oldDir, err)
+	}
+	if found := strings.Join(entries(t, u.dataDir), " "); found != held {
+		t.Errorf("%s holds %q after the installer, and held %q before", u.dataDir, found, held)
+	}
+
+	fetched := u.content.Hits("/sub/main")
+	i.enter()
+	u.tunnelScenario.app = u.launch()
+	state := u.app.waitForState("the installed go-sing should take the default subscription", 60*time.Second, func(state State) (bool, string) {
+		return state.Button("start").Enabled && state.URL == u.byDefault && i.savedAppConfig().SubscriptionURL == u.byDefault,
+			fmt.Sprintf("the URL field shows %q and the settings hold %+v, want %s", state.URL, i.savedAppConfig(), u.byDefault)
+	})
+	if strings.Contains(state.Logs, oldDir) || strings.Contains(state.Logs, "earlier go-sing started is still running") {
+		t.Errorf("the installed go-sing speaks of go-sing 1.1 or of its sing-box:\n%s", indent(lastLines(state.Logs, 10)))
+	}
+	u.startAfterUpgrade()
+	if running := u.singBoxes(); len(running) != 1 || !running[0].Elevated {
+		t.Errorf("want one elevated sing-box from %s, got %+v", i.programs, running)
+	}
+	if others := processesNamed(t, singBoxExe); len(others) != 1 {
+		t.Errorf("%d sing-box processes run, want only the one of the installed go-sing: %+v", len(others), others)
+	}
+	u.stop()
+	if hits := u.content.Hits("/sub/main") - fetched; hits > 0 {
+		t.Errorf("the installed go-sing fetched the subscription of go-sing 1.1 %d times, which it was not to know of", hits)
+	}
 }
 
 // TestInstallerUpgradesAGoSingThatRuns is the way of a user who has an earlier version installed: the VPN is up,

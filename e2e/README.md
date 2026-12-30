@@ -203,8 +203,9 @@ through the agent, as a user who has answered Windows' prompt does. go-sing in
 Program Files is then started without administrator rights, as the Start menu
 starts it. The tests install over a go-sing that runs from a folder of its own
 (the one under test, and go-sing 1.2 as released, which is driven like the one
-under test), over go-sing 1.1 with its VPN up, and over an installed go-sing of
-the earlier version with its VPN up. They leave a go-sing that does not run
+under test), over go-sing 1.1 with its VPN up, over the VPN that go-sing 1.1
+left running when it was quit, and over an installed go-sing of the earlier
+version with its VPN up. They leave a go-sing that does not run
 where it is, and have it running while the installed one is uninstalled. They
 try, as a program without administrator rights, to change what the installed
 go-sing runs and writes with those rights, and they ask the installer for a
@@ -231,13 +232,30 @@ go-sing off the machine when it ends, and before it starts if an earlier one
 was cut short. The uninstaller leaves what it did not install: the two Mesa
 libraries that the tests copy beside `go-sing.exe`, and `fakebox`'s records.
 
-The tests do not click through the installer's pages, and the machine has one
-user. So they do not show that the installer's last page starts go-sing
-without administrator rights, that a second user's go-sing is stopped and
-noted, or what happens when a user without administrator rights gives another
-account's password to Windows' prompt. Without the installer's windows there
-is also no "Retry" to press: where Setup would ask its user what to do about a
-file that it cannot replace, it gives up.
+`installer_users_test.go` goes through the installer and the uninstaller in
+their windows. Both run with administrator rights, so the agent reads what
+their pages say and presses their buttons, in Inno Setup's English. One test
+takes what the wizard offers, has its last page start go-sing, which must run
+without administrator rights as the user who started the installer, and
+removes go-sing as Windows' list of installed apps does. Another puts a
+go-sing that cannot be ended in the way of both, which they must name in their
+window.
+
+Two tests make a second user of the machine, without administrator rights, for
+as long as the test runs. A copy of the test program runs as that user
+(`CreateProcessWithLogonW`), and starts that user's programs on the same
+screen. The installer must stop that user's go-sing and leave its subscription
+to them. That user can also install go-sing, start the VPN and uninstall
+go-sing when an administrator types a password into Windows' prompt. The tests
+type the password of the machine's user, which `run.sh` passes as
+`-e2e.password`, with key presses from the host, as `uac_test.go` answers the
+elevation prompt. Windows lets one go-sing run in a session at a time, and both
+users' programs run in the machine's one session, so their go-sings take
+turns; on a PC, each user has a session of their own.
+
+The tests that run the installer without its windows have no "Retry" to press:
+where Setup would ask its user what to do about a file that it cannot replace,
+it gives up.
 
 ### go-sing 1.1
 

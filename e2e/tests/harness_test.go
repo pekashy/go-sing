@@ -20,9 +20,10 @@ import (
 )
 
 var (
-	flagAgent  = flag.String("e2e.agent", "", "internal: serve as the elevated agent on this address")
-	flagToken  = flag.String("e2e.token", "", "internal: the agent's access token")
-	flagParent = flag.Uint("e2e.parent", 0, "internal: the process the agent works for")
+	flagAgent     = flag.String("e2e.agent", "", "internal: serve as the elevated agent on this address")
+	flagToken     = flag.String("e2e.token", "", "internal: the agent's access token")
+	flagParent    = flag.Uint("e2e.parent", 0, "internal: the process the agent works for")
+	flagAgentUser = flag.Bool("e2e.agent-user", false, "internal: serve as the agent of another user, without administrator rights")
 
 	flagBin    = flag.String("e2e.bin", "", "directory with go-sing.exe, the OpenGL DLLs, fakebox.exe and the sing-box archive (default: next to this program)")
 	flagWork   = flag.String("e2e.work", "", "scratch directory (default: a 'work' directory next to the bin directory)")
@@ -32,6 +33,9 @@ var (
 	flagDone   = flag.String("e2e.done", "", "a file that names the tests an earlier part of the run has finished, one a line; they do not run again")
 	flagSpoil  = flag.String("e2e.spoil", "", `to try the restart of the machine: "after:<test>" or "before:<test>" counts as a process that cannot be ended, "device:<test>" as a tunnel device that stays, "stuck:<test>" as a test that does not end`)
 	flagRecord = flag.Bool("e2e.record", false, "film every test and take a picture of the screen as it ends, with a strip on the screen that says what the test does and which go-sing and sing-box processes there are")
+	// The machine's own user is an administrator; a test that has another user ask for administrator rights types
+	// this password into Windows' prompt, as a user who asks an administrator for help does.
+	flagPassword = flag.String("e2e.password", "", "the password of the user that the tests run as, for the tests that type it into Windows' prompt")
 )
 
 const (
@@ -58,7 +62,7 @@ var (
 func TestMain(m *testing.M) {
 	flag.Parse()
 	if *flagAgent != "" {
-		if err := runAgent(*flagAgent, *flagToken, uint32(*flagParent)); err != nil {
+		if err := runAgent(*flagAgent, *flagToken, uint32(*flagParent), *flagAgentUser); err != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)
