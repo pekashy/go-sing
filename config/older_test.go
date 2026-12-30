@@ -1,6 +1,7 @@
 package config
 
 import (
+	"go-sing/internal/layout"
 	"os"
 	"path/filepath"
 	"strings"
@@ -197,6 +198,32 @@ func TestNoteRemovesNothingButAGoSing(t *testing.T) {
 	}
 	if settings, _ := fetcher.LoadAppConfig(); settings.OlderSeen != note.Found[len(note.Found)-1].Number {
 		t.Errorf("the note is not marked as dealt with: %+v", *settings)
+	}
+}
+
+// A user may have kept go-sing in the folder that the installer installs into. Its program is the installed go-sing
+// then, which must not remove itself.
+func TestStoppedGoSingInTheFolderOfTheInstalledOneIsNotRemoved(t *testing.T) {
+	fetcher, _ := newFetcher(t)
+	program := olderGoSing(t, "https://example.com/older")
+	dir := filepath.Dir(program)
+	if err := os.WriteFile(filepath.Join(dir, layout.Marker), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	note := noteOf(program)
+
+	said := strings.Join(fetcher.takeOverOlder(note, thisUser), "\n")
+	if settings, _ := fetcher.LoadAppConfig(); settings.SubscriptionURL != "https://example.com/older" || settings.OlderSeen != note.Found[0].Number {
+		t.Errorf("the settings became %+v, want the older go-sing's subscription, and the note dealt with", *settings)
+	}
+	if !exists(program) || !exists(filepath.Join(dir, GoSingDataDir, appConfigFile)) {
+		t.Errorf("the installed go-sing, or what was beside it, was removed")
+	}
+	if !strings.Contains(said, "Took over the subscription") || !strings.Contains(said, "stays where it is") || strings.Contains(said, "Warning") {
+		t.Errorf("the user is told:\n%s", said)
+	}
+	if again := fetcher.takeOverOlder(note, thisUser); len(again) != 0 {
+		t.Errorf("at the next start the user is told again: %q", again)
 	}
 }
 

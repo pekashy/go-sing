@@ -176,6 +176,12 @@ func (f *Fetcher) takeOver(program string) (said []string, done bool) {
 		said = append(said, fmt.Sprintf("This go-sing keeps its own subscription; the go-sing in %s had %s", dir, older.SubscriptionURL))
 	}
 
+	// The installer may have put a go-sing into the very folder of the one that it stopped. The program there is
+	// the installed go-sing now, and what else is in that folder is an administrator's to remove.
+	if layout.In(dir).Installed {
+		return append(said, fmt.Sprintf("The folder %s of the go-sing that the installer replaced stays where it is", data)), true
+	}
+
 	// The program goes first: if it cannot be removed, as while it still runs, its settings stay with it.
 	if err := os.Remove(program); err != nil && !os.IsNotExist(err) {
 		return append(said, fmt.Sprintf("Warning: Could not remove %s, the go-sing that the installer stopped: %v", program, err)), false
