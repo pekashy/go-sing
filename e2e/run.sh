@@ -28,8 +28,9 @@ MESA_VERSION=26.3.3
 MESA_SHA256=13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c
 SINGBOX_VERSION=1.12.0-rc.4
 SINGBOX_SHA256=db397551845fdaf901e10dbcc25a5fabebd2a22a0f7fb49db0e6c9d96cd4a51f
-# go-sing 1.1 as released, which the upgrade test runs before it puts the go-sing under test in its place.
+# go-sing 1.1 and 1.2 as released, which the upgrade tests run before the go-sing under test takes their place.
 RELEASE11_SHA256=d1c14cbe8d5244b63886a4aba1e5d50d4f3c705d7649128159aca1bd6387d992
+RELEASE12_SHA256=e09dff746976e369c25f90d1e2b9fde44ee1f187f058fb429cec4920a6f91f27
 
 results="${GOSING_E2E_RESULTS:-$VM_DIR/results/$VM_NAME/$(date +%Y%m%d-%H%M%S)}"
 stage="$VM_DIR/stage/$VM_NAME"
@@ -79,6 +80,10 @@ release11="$DL_DIR/go-sing-1.1.exe"
 fetch "https://github.com/pekashy/go-sing/releases/download/v1.1/go-sing.exe" "$release11"
 sha_check 256 "$RELEASE11_SHA256" "$release11"
 cp "$release11" "$stage/go-sing-1.1.exe"
+release12="$DL_DIR/go-sing-1.2.exe"
+fetch "https://github.com/pekashy/go-sing/releases/download/v1.2/go-sing.exe" "$release12"
+sha_check 256 "$RELEASE12_SHA256" "$release12"
+cp "$release12" "$stage/go-sing-1.2.exe"
 
 # --- go-sing's installer: what it is made of, and Inno Setup, which makes it in the VM ---
 # INNO_VERSION and INNO_SHA256, which the release workflow reads from the same file.

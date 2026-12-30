@@ -26,10 +26,22 @@ const (
 	// a release is and brings the real sing-box.
 	setupFolder     = "setup"
 	setupRealFolder = "setup-real"
+	// setupOlderFolder holds an installer that passes for an earlier release: it says that it installs olderVersion,
+	// and its sing-box.exe is fakeVariant(olderSingBox).
+	setupOlderFolder = "setup-older"
+	olderVersion     = "0.9.0"
+	olderSingBox     = "older"
+	// release12Exe is go-sing 1.2 as released, which run.sh puts next to the test program: the last go-sing that
+	// came without an installer.
+	release12Exe = "go-sing-1.2.exe"
 	// uninstallKey is where Windows keeps what its list of installed apps says about go-sing.
 	uninstallKey = `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{7F5C555D-2132-417E-ACF0-FCD24FAD1E64}_is1`
-	// setupRefused is the installer's exit code when it finds, before it copies a file, that it cannot go on.
+	// setupRefused is the installer's exit code when it finds, before it copies a file, that it cannot go on, and
+	// setupAborted the one when it gives up while it copies them.
 	setupRefused = 7
+	setupAborted = 5
+	// uninstallRefused is the uninstaller's exit code when it removes nothing.
+	uninstallRefused = 1
 )
 
 // installation is go-sing as its installer puts it on the machine, which has one such go-sing for all tests.
@@ -120,6 +132,17 @@ func (i *installation) listed() bool {
 	return true
 }
 
+// version is the version of go-sing in Windows' list of installed apps, and empty if go-sing is not in the list.
+func (i *installation) version() string {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, uninstallKey, registry.QUERY_VALUE)
+	if err != nil {
+		return ""
+	}
+	defer key.Close()
+	version, _, _ := key.GetStringValue("DisplayVersion")
+	return version
+}
+
 // run starts the installer or the uninstaller with administrator rights and without its windows, and returns its
 // exit code.
 func (i *installation) run(program, name string, more ...string) int {
@@ -156,16 +179,23 @@ func (i *installation) installer(folder string) string {
 	return found[0]
 }
 
-// install runs the installer over whatever is on the machine and running.
-func (i *installation) install(folder string) {
+// install runs the installer over whatever is on the machine and running; more is for its command line.
+func (i *installation) install(folder string, more ...string) {
 	i.t.Helper()
 	program := i.installer(folder)
-	if want := "go-sing-" + appversion.Number + "-setup.exe"; filepath.Base(program) != want {
+	version := appversion.Number
+	if folder == setupOlderFolder {
+		version = olderVersion
+	}
+	if want := "go-sing-" + version + "-setup.exe"; filepath.Base(program) != want {
 		i.t.Errorf("the installer is named %s, want %s", filepath.Base(program), want)
 	}
 	bar.say("run go-sing's installer")
-	if code := i.run(program, "install"); code != 0 {
+	if code := i.run(program, "install", more...); code != 0 {
 		i.t.Fatalf("go-sing's installer ended with code %d", code)
+	}
+	if listed := i.version(); listed != version {
+		i.t.Errorf("Windows lists go-sing with the version %q after its installer ran, want %s", listed, version)
 	}
 	// What go-sing needs on a machine without a graphics card, as beside every go-sing.exe of these tests.
 	for _, name := range []string{"opengl32.dll", "libgallium_wgl.dll"} {
@@ -175,9 +205,86 @@ func (i *installation) install(folder string) {
 	}
 }
 
+// refused runs the installer where it must not install, and returns what it wrote into its log.
+func (i *installation) refused(code int, more ...string) string {
+	i.t.Helper()
+	bar.say("run go-sing's installer, which should give up")
+	if got := i.run(i.installer(setupFolder), "install", more...); got != code {
+		i.t.Fatalf("go-sing's installer ended with code %d, want %d", got, code)
+	}
+	return i.said()
+}
+
+// said is the log of the installer or uninstaller that ran last.
+func (i *installation) said() string {
+	i.t.Helper()
+	log, err := os.ReadFile(i.lastLog)
+	if err != nil {
+		i.t.Fatal(err)
+	}
+	return string(log)
+}
+
+// assertSaid checks that the installer or uninstaller told its user why it gave up: without its windows, what
+// they would show is in its log.
+func (i *installation) assertSaid(log string, lines ...string) {
+	i.t.Helper()
+	for _, line := range lines {
+		if !strings.Contains(strings.ToLower(log), strings.ToLower(line)) {
+			i.t.Errorf("%s does not say %q; it ends:\n%s", filepath.Base(i.lastLog), line, indent(lastLines(log, 14)))
+		}
+	}
+}
+
+// waitSaid is assertSaid for an uninstaller that removes go-sing: it hands its work to a copy of itself, and ends
+// before that copy has done and said everything.
+func (i *installation) waitSaid(lines ...string) {
+	i.t.Helper()
+	i.eventually("the uninstaller should say in "+filepath.Base(i.lastLog)+" what it did", 20*time.Second, func() (bool, string) {
+		log := strings.ToLower(i.said())
+		for _, line := range lines {
+			if !strings.Contains(log, strings.ToLower(line)) {
+				return false, fmt.Sprintf("it does not say %q; it ends:\n%s", line, indent(lastLines(i.said(), 14)))
+			}
+		}
+		return true, ""
+	})
+}
+
 // enter makes the installed go-sing the one that the scenario starts and looks at.
 func (i *installation) enter() {
 	i.dir, i.dataDir, i.current = i.programs, i.settings, true
+}
+
+// leave makes a go-sing in a folder of the user's the one that the scenario starts and looks at again.
+func (i *installation) leave(dir string) {
+	i.dir, i.dataDir, i.current = dir, filepath.Join(dir, dataDirName), false
+}
+
+// assertNothingInstalled is for an installer that gave up before it copied a file.
+func (i *installation) assertNothingInstalled() {
+	i.t.Helper()
+	for _, path := range []string{i.programs, i.startMenu, i.desktop} {
+		if _, err := os.Lstat(path); err == nil {
+			i.t.Errorf("the installer made %s although it did not install", path)
+		}
+	}
+	if i.listed() {
+		i.t.Errorf("Windows lists go-sing among the installed apps although the installer did not install")
+	}
+}
+
+// assertInstalled checks what must be in place for the installed go-sing to be started, and to be uninstalled.
+func (i *installation) assertInstalled(version string) {
+	i.t.Helper()
+	for _, path := range []string{filepath.Join(i.programs, goSingExe), filepath.Join(i.programs, singBoxExe), filepath.Join(i.programs, "installed.txt"), i.uninstaller(), i.startMenu} {
+		if _, err := os.Stat(path); err != nil {
+			i.t.Errorf("%s is missing: %v", path, err)
+		}
+	}
+	if listed := i.version(); listed != version {
+		i.t.Errorf("Windows lists go-sing with the version %q, want %s", listed, version)
+	}
 }
 
 func (i *installation) uninstall() {
@@ -324,10 +431,9 @@ func TestInstallerPutsGoSingIntoProgramFiles(t *testing.T) {
 		t.Errorf("Windows does not list go-sing among the installed apps: %v", err)
 	} else {
 		name, _, _ := key.GetStringValue("DisplayName")
-		version, _, _ := key.GetStringValue("DisplayVersion")
 		key.Close()
-		if name != "go-sing" || version != appversion.Number {
-			t.Errorf("Windows lists go-sing as %q, version %q; want go-sing, version %s", name, version, appversion.Number)
+		if name != "go-sing" || i.version() != appversion.Number {
+			t.Errorf("Windows lists go-sing as %q, version %q; want go-sing, version %s", name, i.version(), appversion.Number)
 		}
 	}
 	i.assertProgramsClosed()
@@ -390,20 +496,13 @@ func TestInstallerKeepsToProgramFiles(t *testing.T) {
 	i := newInstallation(s)
 	elsewhere := filepath.Join(s.home, "elsewhere")
 
-	if code := i.run(i.installer(setupFolder), "install", "/DIR="+elsewhere); code != setupRefused {
-		t.Errorf("the installer ended with code %d for a folder of the user's, want %d", code, setupRefused)
-	}
-	if log, _ := os.ReadFile(i.lastLog); !strings.Contains(string(log), "and into no other folder") {
-		t.Errorf("the installer's log does not say why it stopped:\n%s", indent(lastLines(string(log), 12)))
-	}
-	for _, folder := range []string{elsewhere, i.programs, i.shared} {
+	i.assertSaid(i.refused(setupRefused, "/DIR="+elsewhere), "and into no other folder")
+	for _, folder := range []string{elsewhere, i.shared} {
 		if _, err := os.Lstat(folder); err == nil {
 			t.Errorf("the installer made %s although it refused to install", folder)
 		}
 	}
-	if i.listed() {
-		t.Errorf("Windows lists go-sing among the installed apps although the installer refused to install")
-	}
+	i.assertNothingInstalled()
 }
 
 // olderNote is the note that go-sing's installer leaves for go-sing's window.
@@ -447,15 +546,43 @@ func (i *installation) assertNoted(oldDir string) {
 	}
 }
 
+// placeRelease puts a go-sing as it was released into the scenario's folder, in place of the one that is built here.
+func (s *scenario) placeRelease(name string) {
+	s.t.Helper()
+	program, err := os.ReadFile(filepath.Join(binDir, name))
+	if err != nil {
+		s.t.Fatalf("run.sh puts %s next to the test program: %v", name, err)
+	}
+	// The go-sing.exe in the folder can be a link to the one that the other tests run, which must stay as it is.
+	target := filepath.Join(s.dir, goSingExe)
+	if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+		s.t.Fatal(err)
+	}
+	if err := os.WriteFile(target, program, 0755); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// TestInstallerTakesOverAGoSingThatRuns is the way of a user who has go-sing in a folder of their own, as every
+// go-sing before the installer was kept: the VPN is up, and they run the installer.
 func TestInstallerTakesOverAGoSingThatRuns(t *testing.T) {
+	t.Run("the go-sing built here", func(t *testing.T) { testTakeOver(t, "") })
+	t.Run("go-sing 1.2 as released", func(t *testing.T) { testTakeOver(t, release12Exe) })
+}
+
+func testTakeOver(t *testing.T, release string) {
 	s := newScenario(t, false)
 	i := newInstallation(s)
 	config := fakeConfig("taken-over", nil)
+	if release != "" {
+		s.placeRelease(release)
+	}
 	older := s.installed(config)
 	subscription := s.content.URL + "/sub/main"
 	older.mustPress("start")
 	record := s.waitLaunches(1)[0]
-	older.waitRunning()
+	// The line is the same in every go-sing; what the Start button reads while the VPN runs is not.
+	older.waitForLog("VPN connection established", 20*time.Second)
 	oldDir := s.dir
 
 	i.install(setupFolder)
@@ -540,6 +667,8 @@ func TestInstallerReplacesGoSing11WithItsVPNUp(t *testing.T) {
 	i.assertSharedClosed()
 }
 
+// TestInstallerUpgradesAGoSingThatRuns is the way of a user who has an earlier version installed: the VPN is up,
+// and they run the installer of the new one.
 func TestInstallerUpgradesAGoSingThatRuns(t *testing.T) {
 	s := newScenario(t, false)
 	i := newInstallation(s)
@@ -550,8 +679,17 @@ func TestInstallerUpgradesAGoSingThatRuns(t *testing.T) {
 	s.content.ServeJSON("/delivery", delivery)
 	subscription := s.serveSubscription("main", config)
 
-	i.install(setupFolder)
+	// The user of the earlier version wanted no shortcut on the desktop.
+	i.install(setupOlderFolder, "/MERGETASKS=!desktopicon")
 	i.enter()
+	i.assertInstalled(olderVersion)
+	if _, err := os.Lstat(i.desktop); err == nil {
+		t.Fatalf("the installer made the shortcut %s although it was told to make none", i.desktop)
+	}
+	singBox := filepath.Join(i.programs, singBoxExe)
+	if installed, _ := os.ReadFile(singBox); string(installed) != string(fakeVariant(olderSingBox)) {
+		t.Fatalf("the sing-box.exe in %s is not the one that the installer of %s was built with", i.programs, olderVersion)
+	}
 	app := s.launch()
 	app.waitForStart("No Config", false)
 	app.typeURL(subscription)
@@ -560,6 +698,13 @@ func TestInstallerUpgradesAGoSingThatRuns(t *testing.T) {
 	app.mustPress("start")
 	first := s.waitLaunches(1)[0]
 	app.waitRunning()
+	app.waitForLog("VPN connection established", 15*time.Second)
+	// What sing-box has written by now is the log of the session before the upgrade.
+	var before []byte
+	s.eventually("sing-box's log should be in ProgramData", 15*time.Second, func() (bool, string) {
+		before, _ = os.ReadFile(s.singBoxLog())
+		return strings.Contains(string(before), "sing-box started"), fmt.Sprintf("%s holds %.200q", s.singBoxLog(), before)
+	})
 
 	i.install(setupFolder)
 	if app.running() {
@@ -573,6 +718,20 @@ func TestInstallerUpgradesAGoSingThatRuns(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(i.shared, "older.json")); err == nil {
 		t.Errorf("the installer noted an installed go-sing down as one to take over: %s", i.asAdmin(filepath.Join(i.shared, "older.json")))
 	}
+	i.assertInstalled(appversion.Number)
+	if installed, _ := os.ReadFile(singBox); string(installed) != string(fakebox) {
+		t.Errorf("the sing-box.exe in %s is not the one that the new installer brings", i.programs)
+	}
+	if _, err := os.Lstat(i.desktop); err == nil {
+		t.Errorf("the upgrade made the shortcut %s, which the user did not want when they installed go-sing", i.desktop)
+	}
+	// The folder in ProgramData is go-sing's own, so the installer keeps it, and the logs in it.
+	if aside, _ := filepath.Glob(i.shared + ".untrusted-*"); len(aside) != 0 {
+		t.Errorf("the upgrade moved go-sing's own folder in ProgramData aside: %v", aside)
+	}
+	if kept, err := os.ReadFile(s.singBoxLog()); err != nil || !strings.HasPrefix(string(kept), string(before)) {
+		t.Errorf("sing-box's log from before the upgrade is gone from %s (%v): it holds %.200q", s.singBoxLog(), err, kept)
+	}
 
 	again := s.launch()
 	state := again.waitForStart("Start", true)
@@ -581,11 +740,84 @@ func TestInstallerUpgradesAGoSingThatRuns(t *testing.T) {
 			state.URL, s.readData("config.json"), subscription)
 	}
 	again.mustPress("start")
-	s.waitLaunches(2)
+	for _, record := range s.waitLaunches(2) {
+		if want := int64(len(fakebox)); record.PID != first.PID && record.ExeSize != want {
+			t.Errorf("after the upgrade go-sing ran a sing-box.exe of %d bytes, want the new one of %d", record.ExeSize, want)
+		}
+	}
 	again.waitRunning()
 	again.mustPress("stop")
 	s.waitNoSingBox("Stop should end sing-box")
 	again.waitStopped()
+}
+
+// The installer stops the go-sings that run, and knows of no others. A go-sing that does not run stays as it is:
+// the installed one takes nothing from it, and it goes on working beside the installed one, also while that one is
+// uninstalled.
+func TestInstallerAndUninstallerLeaveAGoSingElsewhereAlone(t *testing.T) {
+	s := newScenario(t, false)
+	i := newInstallation(s)
+	config := fakeConfig("elsewhere", nil)
+	elsewhere := s.installed(config)
+	own := s.content.URL + "/sub/main"
+	byDefault := s.serveSubscription("default", fakeConfig("by-default", nil))
+	elsewhere.quit(false)
+	elsewhere.waitExit(30 * time.Second)
+	ownDir := s.dir
+	held := strings.Join(entries(t, s.dataDir), " ")
+
+	i.install(setupFolder)
+	if _, err := os.Stat(filepath.Join(i.shared, "older.json")); err == nil {
+		t.Errorf("the installer noted a go-sing down that did not run: %s", i.asAdmin(filepath.Join(i.shared, "older.json")))
+	}
+	i.enter()
+	app := s.launch()
+	state := app.waitForState("the installed go-sing should take the default subscription", 60*time.Second, func(state State) (bool, string) {
+		return state.Button("start").Enabled && state.URL == byDefault && i.savedAppConfig().SubscriptionURL == byDefault,
+			fmt.Sprintf("the URL field shows %q and the settings hold %+v, want %s", state.URL, i.savedAppConfig(), byDefault)
+	})
+	if strings.Contains(state.Logs, ownDir) {
+		t.Errorf("the installed go-sing speaks of the go-sing in %s, which is not its own to deal with:\n%s", ownDir, indent(lastLines(state.Logs, 10)))
+	}
+	app.quit(false)
+	app.waitExit(30 * time.Second)
+
+	i.leave(ownDir)
+	if found := strings.Join(entries(t, s.dataDir), " "); found != held {
+		t.Errorf("%s holds %q after go-sing was installed, and held %q before", s.dataDir, found, held)
+	}
+	if saved := s.savedAppConfig(); saved.SubscriptionURL != own || s.readData("config.json") != config {
+		t.Errorf("the settings in %s are %+v after go-sing was installed, want the subscription %s and its config", s.dataDir, saved, own)
+	}
+	elsewhere = s.launch()
+	if state := elsewhere.waitForStart("Start", true); state.URL != own {
+		t.Errorf("the go-sing in %s shows the subscription %q after go-sing was installed, want its own %s", ownDir, state.URL, own)
+	}
+	elsewhere.mustPress("start")
+	record := s.waitLaunches(1)[0]
+	elsewhere.waitRunning()
+
+	i.uninstall()
+	if i.listed() {
+		t.Errorf("Windows still lists go-sing among the installed apps")
+	}
+	if _, err := os.Lstat(filepath.Join(i.programs, goSingExe)); err == nil {
+		t.Errorf("the uninstaller left %s", filepath.Join(i.programs, goSingExe))
+	}
+	// The go-sing elsewhere and its sing-box are none of the uninstaller's.
+	if !elsewhere.running() {
+		t.Fatalf("the uninstaller ended the go-sing in %s, which it had not installed: %s", ownDir, elsewhere.exitReason())
+	}
+	if running := s.singBoxes(); len(running) != 1 || int(running[0].PID) != record.PID {
+		t.Errorf("the uninstaller ended the sing-box of the go-sing in %s: %+v run, want pid %d", ownDir, running, record.PID)
+	}
+	elsewhere.waitRunning()
+	elsewhere.mustPress("stop")
+	s.waitNoSingBox("Stop should end sing-box")
+	elsewhere.waitStopped()
+	if reason := s.exitReason(record.PID); reason != "interrupt" {
+		t.Errorf("sing-box was not asked to shut down: it ended by %q", reason)
+	}
 }
 
 // A virus scanner may take sing-box.exe away. The installed go-sing fetches none: it says that the installer puts
