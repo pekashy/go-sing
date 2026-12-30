@@ -96,6 +96,42 @@ const
   SetupNoFolder = 4;
   SetupStillRunning = 5;
 
+var
+  // What go-sing.exe said last about what kept it from doing its part, a line for each thing.
+  Said: String;
+
+procedure Hear(const S: String; const Error, FirstLine: Boolean);
+begin
+  Log('go-sing.exe: ' + S);
+  if Error or (Trim(S) = '') then
+    exit;
+  if Said <> '' then
+    Said := Said + #13#10;
+  Said := Said + Trim(S);
+end;
+
+// RunGoSing runs "go-sing.exe setup ..." and keeps what it says, for the user and for the log. It returns False, with
+// Windows' error as the code, if the program could not be started.
+function RunGoSing(const Filename, Command: String; var ResultCode: Integer): Boolean;
+begin
+  Said := '';
+  try
+    Result := ExecAndLogOutput(Filename, 'setup ' + Command, '', SW_HIDE, ewWaitUntilTerminated, ResultCode, @Hear);
+  except
+    // The program was not started. Without its words, it still tells by its exit code.
+    Log('What go-sing.exe says cannot be read: ' + GetExceptionMessage);
+    Result := Exec(Filename, 'setup ' + Command, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
+end;
+
+// Why is what go-sing.exe said, below a message that says what to do about it.
+function Why: String;
+begin
+  Result := '';
+  if Said <> '' then
+    Result := #13#10#13#10 + Said;
+end;
+
 // Before any file is copied, the go-sing in this installer stops every go-sing that runs, and notes for its window
 // which of them no installer had put in place. It runs from Setup's own temporary folder, which only administrators
 // can write to.
@@ -118,14 +154,14 @@ begin
     Result := 'Setup could not unpack go-sing.exe: ' + GetExceptionMessage;
     exit;
   end;
-  if not Exec(ExpandConstant('{tmp}\go-sing.exe'), 'setup prepare', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  if not RunGoSing(ExpandConstant('{tmp}\go-sing.exe'), 'prepare', ResultCode) then
     Result := 'Setup could not start go-sing.exe to stop the go-sing that is running: ' + SysErrorMessage(ResultCode)
   else if ResultCode = SetupStillRunning then
-    Result := 'go-sing is still running and could not be stopped. Quit go-sing from its icon in the notification area, and run this installer again.'
+    Result := 'go-sing is still running and could not be stopped. Quit go-sing from its icon in the notification area, or restart Windows, and run this installer again.' + Why
   else if ResultCode = SetupNoFolder then
-    Result := 'Setup could not make the folder ' + ExpandConstant('{commonappdata}\go-sing') + ' its own. Remove that folder, or what is in the way of it, and run this installer again.'
+    Result := 'Setup could not make the folder ' + ExpandConstant('{commonappdata}\go-sing') + ' its own. Remove that folder, or close the program that has a file of it open, and run this installer again.' + Why
   else if ResultCode <> 0 then
-    Result := 'go-sing.exe could not prepare the installation (code ' + IntToStr(ResultCode) + ').';
+    Result := 'go-sing.exe could not prepare the installation (code ' + IntToStr(ResultCode) + ').' + Why;
   if Result <> '' then
     Log(Result);
 end;
@@ -138,7 +174,7 @@ var
 begin
   if CurUninstallStep <> usUninstall then
     exit;
-  if not Exec(ExpandConstant('{app}\go-sing.exe'), 'setup uninstall', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  if not RunGoSing(ExpandConstant('{app}\go-sing.exe'), 'uninstall', ResultCode) then
   begin
     // Without go-sing.exe there is no go-sing to stop.
     Log('go-sing.exe could not be started: ' + SysErrorMessage(ResultCode));
@@ -147,7 +183,7 @@ begin
   Log('go-sing.exe setup uninstall ended with ' + IntToStr(ResultCode));
   if ResultCode = SetupStillRunning then
   begin
-    SuppressibleMsgBox('go-sing is still running and could not be stopped. Quit go-sing from its icon in the notification area, and uninstall it again.', mbError, MB_OK, IDOK);
+    SuppressibleMsgBox('go-sing is still running and could not be stopped. Quit go-sing from its icon in the notification area, or restart Windows, and uninstall it again.' + Why, mbError, MB_OK, IDOK);
     Abort;
   end;
 end;

@@ -7,6 +7,8 @@
 //
 // "go-sing.exe setup uninstall" runs before the uninstaller removes go-sing's files. It stops the installed go-sing
 // and removes what go-sing made while it ran.
+//
+// Either prints what kept it from its work, a line for each thing, which the installer shows to its user.
 package setup
 
 const (

@@ -24,9 +24,12 @@ func TestInstallerScriptAgreesWithGoSing(t *testing.T) {
 			t.Errorf("installer/go-sing.iss does not say %q, which is the code that go-sing ends with", want)
 		}
 	}
-	for _, command := range []string{Command + " " + prepare, Command + " " + uninstall} {
-		if !strings.Contains(script, "'"+command+"'") {
-			t.Errorf("installer/go-sing.iss does not run go-sing.exe with %q", command)
+	if want := "'" + Command + " ' + Command"; !strings.Contains(script, want) {
+		t.Errorf("installer/go-sing.iss does not run go-sing.exe with %q before its commands: it has no %s", Command, want)
+	}
+	for _, command := range []string{prepare, uninstall} {
+		if want := `go-sing.exe'), '` + command + `'`; !strings.Contains(script, want) {
+			t.Errorf("installer/go-sing.iss does not run go-sing.exe with %q: it has no %s", Command+" "+command, want)
 		}
 	}
 

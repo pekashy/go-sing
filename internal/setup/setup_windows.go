@@ -3,11 +3,13 @@
 package setup
 
 import (
+	"errors"
 	"fmt"
 	"go-sing/config"
 	"go-sing/internal/elevation"
 	"go-sing/internal/layout"
 	"go-sing/internal/supervisor"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,9 +30,17 @@ const (
 // gone: the time that it gives sing-box, and a margin.
 var supervisorGrace = 12 * time.Second
 
-var procWTSEnumerateProcesses = windows.NewLazySystemDLL("wtsapi32.dll").NewProc("WTSEnumerateProcessesW")
+var (
+	procWTSEnumerateProcesses = windows.NewLazySystemDLL("wtsapi32.dll").NewProc("WTSEnumerateProcessesW")
+	procAdjustTokenPrivileges = windows.NewLazySystemDLL("advapi32.dll").NewProc("AdjustTokenPrivileges")
+)
 
-// Main returns the exit code, which is all that the installer hears; the rest is in setup.log.
+// told is where go-sing says what kept it from doing its part. The installer reads it and shows it to the user,
+// who reads no log.
+var told io.Writer = os.Stdout
+
+// Main returns the exit code, by which the installer tells what went wrong, and prints why. All that it did is in
+// setup.log.
 func Main(args []string) int {
 	if len(args) != 1 || (args[0] != prepare && args[0] != uninstall) {
 		return exitUsage
@@ -50,6 +60,8 @@ func Main(args []string) int {
 func runPrepare(debugErr error) int {
 	dir, err := layout.EnsureAdminDir()
 	if err != nil {
+		// Without the folder there is no log to write to.
+		(*journal)(nil).tell("%v", err)
 		return exitNoFolder
 	}
 	log := openJournal(dir.SetupLog())
@@ -59,10 +71,12 @@ func runPrepare(debugErr error) int {
 		log.say("Windows did not let go-sing look at other users' processes: %v", debugErr)
 	}
 
-	stopped, left := stopGoSings(log, func(string) bool { return true })
-	if err := noteOlder(dir, stopped); err != nil {
+	older, left := stopGoSings(log, func(string) bool { return true })
+	// Also when one of them could not be stopped: its user quits it and runs the installer again, which then
+	// finds no go-sing to note down.
+	if err := noteOlder(dir, older); err != nil {
 		// The new go-sing works without the note; its user enters the subscription again.
-		log.say("The note about the go-sings that were stopped could not be written: %v", err)
+		log.say("The note about the go-sings that were found could not be written: %v", err)
 	}
 	if left > 0 {
 		log.say("%d processes of go-sing could not be stopped", left)
@@ -139,6 +153,13 @@ func (j *journal) say(format string, arguments ...any) {
 	fmt.Fprintf(j.file, "%s %s\r\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, arguments...))
 }
 
+// tell is say for what kept go-sing from doing its part, which the installer shows to the user as well.
+func (j *journal) tell(format string, arguments ...any) {
+	line := fmt.Sprintf(format, arguments...)
+	j.say("%s", line)
+	fmt.Fprintln(told, line)
+}
+
 func (j *journal) close() {
 	if j == nil || j.file == nil {
 		return
@@ -150,7 +171,9 @@ func (j *journal) close() {
 // process is one that runs a program of go-sing's. The handle is on the process that the program was read from, so
 // that a process number that Windows has given out again cannot lead to another process.
 type process struct {
-	pid     uint32
+	pid uint32
+	// handle lets its holder end the process and wait for its end, unless Windows keeps the process closed: then
+	// the handle is good for asking about the process only, and ending it fails.
 	handle  windows.Handle
 	program string
 	// installed is true for the go-sing that an installer put in place, whose settings are not beside its program.
@@ -179,8 +202,9 @@ func (p process) end() error {
 }
 
 // stopGoSings ends the go-sings that wanted lets through, and what they started. It returns the programs and users of
-// the windows that no installer had put in place, and how many processes are still there.
-func stopGoSings(log *journal, wanted func(program string) bool) (stopped []config.OlderGoSing, left int) {
+// the windows that no installer had put in place, whether they could be stopped or not, and how many processes are
+// still there.
+func stopGoSings(log *journal, wanted func(program string) bool) (older []config.OlderGoSing, left int) {
 	goSings := processes(config.GoSingExeName, isGoSing, wanted)
 	defer closeAll(goSings)
 
@@ -192,15 +216,15 @@ func stopGoSings(log *journal, wanted func(program string) bool) (stopped []conf
 			continue
 		}
 		user := users.of(found)
+		if !found.installed {
+			older = append(older, config.OlderGoSing{Program: found.program, User: user})
+		}
 		if err := found.end(); err != nil {
-			log.say("Could not stop %v: %v", found, err)
+			log.tell("Could not stop %v: %v", found, err)
 			left++
 			continue
 		}
 		log.say("Stopped %v of the user %s", found, user)
-		if !found.installed {
-			stopped = append(stopped, config.OlderGoSing{Program: found.program, User: user})
-		}
 	}
 
 	// A process that runs sing-box shuts it down in order when its window is gone, which leaves the network as it was.
@@ -211,7 +235,7 @@ func stopGoSings(log *journal, wanted func(program string) bool) (stopped []conf
 			continue
 		}
 		if err := found.end(); err != nil {
-			log.say("Could not stop %v: %v", found, err)
+			log.tell("Could not stop %v: %v", found, err)
 			left++
 			continue
 		}
@@ -223,13 +247,13 @@ func stopGoSings(log *journal, wanted func(program string) bool) (stopped []conf
 	defer closeAll(singBoxes)
 	for _, found := range singBoxes {
 		if err := found.end(); err != nil {
-			log.say("Could not stop %v: %v", found, err)
+			log.tell("Could not stop %v: %v", found, err)
 			left++
 			continue
 		}
 		log.say("Stopped %v", found)
 	}
-	return stopped, left
+	return older, left
 }
 
 func closeAll(found []process) {
@@ -276,6 +300,12 @@ func processes(name string, tell func(program string) (installed, ok bool), want
 		}
 		handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE,
 			false, entry.ProcessID)
+		if err != nil {
+			// Windows lets an administrator ask about some processes and not end them, as those of the system
+			// where administrators may not look into programs. A go-sing among them counts as one that could not
+			// be stopped: left out, it would run on beside the new go-sing.
+			handle, err = windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, entry.ProcessID)
+		}
 		if err != nil {
 			continue
 		}
@@ -382,6 +412,11 @@ func noteOlder(dir layout.AdminDir, stopped []config.OlderGoSing) error {
 }
 
 func enableDebugPrivilege() error {
+	return adjustDebugPrivilege(windows.SE_PRIVILEGE_ENABLED)
+}
+
+// adjustDebugPrivilege switches the privilege on, or off with no attributes.
+func adjustDebugPrivilege(attributes uint32) error {
 	var token windows.Token
 	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
 		return err
@@ -397,7 +432,13 @@ func enableDebugPrivilege() error {
 	}
 	wanted := windows.Tokenprivileges{
 		PrivilegeCount: 1,
-		Privileges:     [1]windows.LUIDAndAttributes{{Luid: privilege, Attributes: windows.SE_PRIVILEGE_ENABLED}},
+		Privileges:     [1]windows.LUIDAndAttributes{{Luid: privilege, Attributes: attributes}},
 	}
-	return windows.AdjustTokenPrivileges(token, false, &wanted, 0, nil, nil)
+	// Windows reports success for a privilege that the token does not hold, and tells only by the error that it
+	// leaves behind, which this call returns with its result.
+	done, _, status := procAdjustTokenPrivileges.Call(uintptr(token), 0, uintptr(unsafe.Pointer(&wanted)), 0, 0, 0)
+	if done == 0 || errors.Is(status, windows.ERROR_NOT_ALL_ASSIGNED) {
+		return status
+	}
+	return nil
 }

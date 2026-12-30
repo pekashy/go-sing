@@ -43,6 +43,8 @@ The installer is not signed, so Windows may say that it protected your PC: choos
 
 Those versions were a `go-sing.exe` that you put into a folder of your own. Run the installer while that go-sing is running: the installer stops it, and its VPN with it. The installed go-sing takes over its subscription when you first start it, and then removes the old `go-sing.exe` and the folder `go-sing-data` beside it, and nothing else. An old go-sing that was not running is left as it is: enter your subscription URL in the new one, and remove the old folder yourself.
 
+The installer installs nothing while a go-sing runs that it cannot stop, and says which one: quit that go-sing from its icon in the notification area, or restart Windows, and run the installer again.
+
 #### Where go-sing keeps its files
 
 | Folder | What is in it | Who can change it |

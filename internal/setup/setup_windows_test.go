@@ -3,6 +3,8 @@
 package setup
 
 import (
+	"bytes"
+	"fmt"
 	"go-sing/config"
 	"go-sing/internal/elevation"
 	"go-sing/internal/layout"
@@ -14,6 +16,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -171,6 +174,110 @@ func TestInstallerStopsEveryGoSingAndNotesThoseWithoutAnInstaller(t *testing.T) 
 	}
 	if stopped[0].User == "" || stopped[0].User != layout.CurrentUser() {
 		t.Errorf("the note names the user %q, want %q", stopped[0].User, layout.CurrentUser())
+	}
+}
+
+// closeToAll leaves everybody the right to ask about the process and to wait for its end, and nobody the right to
+// end it, as Windows does with some processes for an administrator who may not look into programs.
+func (c *cast) closeToAll(cmd *exec.Cmd) {
+	c.t.Helper()
+	// With the privilege, which the program that starts the tests may have switched on, Windows opens every process.
+	if err := adjustDebugPrivilege(0); err != nil && err != windows.ERROR_NOT_ALL_ASSIGNED {
+		c.t.Fatal(err)
+	}
+	handle, err := windows.OpenProcess(windows.WRITE_DAC, false, uint32(cmd.Process.Pid))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer windows.CloseHandle(handle)
+	descriptor, err := windows.SecurityDescriptorFromString(fmt.Sprintf("D:P(A;;%#x;;;WD)", windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	permissions, _, err := descriptor.DACL()
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if err := windows.SetSecurityInfo(handle, windows.SE_KERNEL_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, permissions, nil); err != nil {
+		c.t.Fatal(err)
+	}
+	if again, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid)); err == nil {
+		windows.CloseHandle(again)
+		c.t.Fatalf("Windows still lets this test end the process %d", cmd.Process.Pid)
+	}
+}
+
+// hear takes what go-sing says for its installer to show.
+func hear(t *testing.T) *bytes.Buffer {
+	said := &bytes.Buffer{}
+	usual := told
+	told = said
+	t.Cleanup(func() { told = usual })
+	return said
+}
+
+// A go-sing that cannot be ended must keep the installer from going on, and must be told to the user. Its
+// settings are still taken over once it is gone and the installer runs again, when no go-sing runs to be noted.
+func TestGoSingThatCannotBeEndedCountsAsStillRunning(t *testing.T) {
+	c := &cast{t: t, root: t.TempDir()}
+	portable := c.place(`Downloads\go-sing.exe`)
+	if err := os.Mkdir(filepath.Join(filepath.Dir(portable), config.GoSingDataDir), 0755); err != nil {
+		t.Fatal(err)
+	}
+	closed := c.run(portable)
+	c.closeToAll(closed)
+	said := hear(t)
+
+	found, left := stopGoSings(nil, c.within)
+	if left != 1 {
+		t.Errorf("%d processes count as still there, want the one that cannot be ended", left)
+	}
+	if !alive(closed) {
+		t.Fatalf("the process that this test closed to everybody was ended")
+	}
+	if len(found) != 1 || !strings.EqualFold(longName(found[0].Program), longName(portable)) || found[0].User != layout.CurrentUser() {
+		t.Errorf("noted %+v, want the go-sing that could not be ended, %s of the user %s", found, portable, layout.CurrentUser())
+	}
+	if want := fmt.Sprintf("(pid %d): %v", closed.Process.Pid, windows.ERROR_ACCESS_DENIED); !strings.HasPrefix(said.String(), "Could not stop ") || !strings.Contains(said.String(), want) {
+		t.Errorf("the installer is told %q, want that the process could not be stopped, and why: %s", said.String(), want)
+	}
+}
+
+// Windows reports success when it is asked for a privilege that the process does not hold, as that of a program
+// without administrator rights.
+func TestDebugPrivilegeIsReportedAsItIs(t *testing.T) {
+	told := enableDebugPrivilege()
+	t.Cleanup(func() { adjustDebugPrivilege(0) })
+	name, err := windows.UTF16PtrFromString("SeDebugPrivilege")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var privilege windows.LUID
+	if err := windows.LookupPrivilegeValue(nil, name, &privilege); err != nil {
+		t.Fatal(err)
+	}
+	// Room for the privileges of an administrator, of which Windows has fewer than forty.
+	var held struct {
+		count      uint32
+		privileges [64]windows.LUIDAndAttributes
+	}
+	var size uint32
+	if err := windows.GetTokenInformation(windows.GetCurrentProcessToken(), windows.TokenPrivileges, (*byte)(unsafe.Pointer(&held)), uint32(unsafe.Sizeof(held)), &size); err != nil {
+		t.Fatal(err)
+	}
+	enabled := false
+	for _, one := range held.privileges[:held.count] {
+		if one.Luid == privilege && one.Attributes&windows.SE_PRIVILEGE_ENABLED != 0 {
+			enabled = true
+		}
+	}
+	if enabled != (told == nil) {
+		t.Errorf("the privilege is switched on: %v, and go-sing was told %v", enabled, told)
+	}
+	if elevation.IsElevated() != enabled {
+		// Not a failure: an administrator may have been denied the privilege.
+		t.Logf("the test has administrator rights: %v, and the privilege is switched on: %v", elevation.IsElevated(), enabled)
 	}
 }
 
