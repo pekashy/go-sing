@@ -5,6 +5,9 @@ __pycache__/
 go-sing-data/
 *.exe
 
+# What installer/stage.py puts together for the installer, where the README's commands put it.
+/stage/
+
 # fyne package puts these into the source folder while it builds. Were they not ignored, Go would record the build
 # as one of a source with changes (vcs.modified=true).
 fyne.syso
