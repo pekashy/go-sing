@@ -65,6 +65,7 @@ func StartElevated(exe, arguments string) (windows.Handle, error) {
 
 	info := shellExecuteInfo{
 		mask:       seeMaskNoCloseProcess | seeMaskNoAsync | seeMaskFlagNoUI,
+		hwnd:       ownWindowInFront(),
 		verb:       verb,
 		file:       file,
 		parameters: parameters,
@@ -81,4 +82,20 @@ func StartElevated(exe, arguments string) (windows.Handle, error) {
 		return 0, fmt.Errorf("could not start %s with administrator rights: Windows returned no process", exe)
 	}
 	return info.process, nil
+}
+
+// ownWindowInFront is the window in front if it is go-sing's, so that Windows shows its prompt over it: a prompt
+// without an owner may only flash in the taskbar. After a press of Start that is go-sing's window, and after a choice
+// in the tray menu the hidden window of the tray icon, which the menu brings to the front to open. The window of
+// another program gives the prompt no owner.
+func ownWindowInFront() windows.Handle {
+	window := windows.GetForegroundWindow()
+	if window == 0 {
+		return 0
+	}
+	var pid uint32
+	if _, err := windows.GetWindowThreadProcessId(window, &pid); err != nil || pid != windows.GetCurrentProcessId() {
+		return 0
+	}
+	return windows.Handle(window)
 }
