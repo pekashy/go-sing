@@ -44,6 +44,7 @@ const (
 	wmClose      = 0x0010
 	wmSetFont    = 0x0030
 	wmSysCommand = 0x0112
+	wmApp        = 0x8000
 	scMinimize   = 0xF020
 
 	smtoNormal      = 0x0000
