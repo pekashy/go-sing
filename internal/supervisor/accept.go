@@ -77,17 +77,36 @@ func readHello(conn net.Conn) (string, error) {
 }
 
 // welcome lets the supervisor start sing-box, which it must not do for a go-sing that has stopped waiting.
-func welcome(conn net.Conn) error {
-	conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+func welcome(conn net.Conn, handover *Handover) error {
+	conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	defer conn.SetWriteDeadline(time.Time{})
-	_, err := conn.Write([]byte(Encode(MsgWelcome, "")))
+	_, err := conn.Write([]byte(Encode(MsgWelcome, handover.encode())))
 	return err
 }
 
-func awaitWelcome(conn net.Conn, reader *bufio.Reader, timeout time.Duration) bool {
+// awaitWelcome returns what came with the welcome, which is empty from a go-sing that was not installed.
+func awaitWelcome(conn net.Conn, reader *bufio.Reader, timeout time.Duration) (payload string, welcomed bool) {
 	conn.SetReadDeadline(time.Now().Add(timeout))
 	defer conn.SetReadDeadline(time.Time{})
-	line, err := reader.ReadString('\n')
-	kind, _ := Decode(line)
-	return err == nil && kind == MsgWelcome
+	line, err := readLine(reader, maxWelcome)
+	kind, payload := Decode(line)
+	return payload, err == nil && kind == MsgWelcome
+}
+
+// readLine gives up on a line that is longer than the limit, so that nobody can make this process keep whatever
+// they send.
+func readLine(reader *bufio.Reader, limit int) (string, error) {
+	var line []byte
+	for {
+		part, err := reader.ReadSlice('\n')
+		line = append(line, part...)
+		switch {
+		case err == nil:
+			return string(line), nil
+		case err != bufio.ErrBufferFull:
+			return "", err
+		case len(line) > limit:
+			return "", errors.New("the line is too long")
+		}
+	}
 }

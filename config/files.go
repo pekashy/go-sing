@@ -7,14 +7,19 @@ import (
 	"time"
 )
 
+// DataDir is where go-sing keeps its settings and the config: the folder go-sing-data beside its program, or the
+// user's own folder for a go-sing that its installer put in place.
 func (f *Fetcher) DataDir() (string, error) {
 	dir := f.dir
 	if dir == "" {
-		execPath, err := os.Executable()
-		if err != nil {
-			return "", fmt.Errorf("failed to get executable path: %w", err)
+		if f.placeErr != nil {
+			return "", f.placeErr
 		}
-		dir = filepath.Join(filepath.Dir(execPath), GoSingDataDir)
+		found, err := f.place.UserDir()
+		if err != nil {
+			return "", err
+		}
+		dir = found
 	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", fmt.Errorf("failed to create data directory: %w", err)

@@ -36,6 +36,8 @@ type logFile struct {
 	// failure is why the file could not be written, until a line is written again; the lines between are lost.
 	failure  error
 	reopenAt time.Time
+	// onNewFile is called for each file that takes the place of the one before, if it is set.
+	onNewFile func() error
 }
 
 func openLogFile(path string) (*logFile, error) {
@@ -62,6 +64,9 @@ func (l *logFile) startAnew() error {
 		return err
 	}
 	l.file, l.writer, l.size = file, bufio.NewWriter(file), 0
+	if l.onNewFile != nil {
+		l.onNewFile()
+	}
 	return nil
 }
 
@@ -161,6 +166,9 @@ func (l *logFile) reopen() bool {
 	l.file, l.writer, l.size = file, bufio.NewWriter(file), 0
 	if info, err := file.Stat(); err == nil {
 		l.size = info.Size()
+	}
+	if l.onNewFile != nil {
+		l.onNewFile()
 	}
 	return true
 }

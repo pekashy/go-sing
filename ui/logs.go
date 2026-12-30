@@ -22,6 +22,11 @@ const (
 	leftOutNote = "[earlier lines of sing-box are in " + config.SingBoxLogDir + "\\" + config.SingBoxLogFile + "]"
 )
 
+// leftOutNoteFor names the log file of an installed go-sing in full, which is not in a folder beside the program.
+func leftOutNoteFor(logName string) string {
+	return "[earlier lines of sing-box are in " + logName + "]"
+}
+
 type logLine struct {
 	// turn orders the lines of both kinds as they came.
 	turn uint64
@@ -37,6 +42,8 @@ type logBook struct {
 	leftOut   bool
 	scheduled bool
 	cost      time.Duration
+	// note stands where lines of sing-box are left out; an empty one stands for leftOutNote.
+	note string
 }
 
 // add returns how long to wait before the view is redrawn, or 0 when a redraw is on its way already.
@@ -85,7 +92,11 @@ func (b *logBook) newest() []string {
 			continue
 		}
 		if leftOut {
-			lines = append(lines, leftOutNote)
+			note := b.note
+			if note == "" {
+				note = leftOutNote
+			}
+			lines = append(lines, note)
 			leftOut = false
 		}
 		lines = append(lines, singBox[0].text)

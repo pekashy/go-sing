@@ -19,6 +19,7 @@ func (a *App) setupUI() {
 	a.window = a.fyneApp.NewWindow("Go Sing VPN Client (v" + appversion.Number + ")")
 	a.window.Resize(fyne.NewSize(800, 600))
 
+	a.logs.note = leftOutNoteFor(a.vpnController.SingBoxLogName())
 	a.createComponents()
 	layout := a.createLayout()
 	a.window.SetContent(layout)
@@ -138,6 +139,9 @@ func startButton(status vpn.Status, haveConfig func() bool) (label string, enabl
 		return "No Data Folder", false
 	case status.SingBox == vpn.Missing:
 		return "Downloading...", false
+	case status.SingBox == vpn.Damaged:
+		// The log says what is wrong, and that go-sing's installer puts it right.
+		return "Reinstall go-sing", false
 	case !haveConfig():
 		return "No Config", false
 	}

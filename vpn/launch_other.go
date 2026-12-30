@@ -4,10 +4,11 @@ package vpn
 
 import (
 	"context"
+	"go-sing/internal/supervisor"
 	"os/exec"
 )
 
-func launchSupervisor(context.Context) (session, error) {
+func launchSupervisor(context.Context, *supervisor.Handover) (session, error) {
 	return nil, errNotWindows
 }
 

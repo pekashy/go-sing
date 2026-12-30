@@ -75,6 +75,21 @@ func TestBusySingBoxDoesNotPushGoSingsOwnLinesOut(t *testing.T) {
 	}
 }
 
+func TestNoteAboutLinesLeftOutNamesTheLogOfAnInstalledGoSing(t *testing.T) {
+	// A go-sing without an installer names the file in the folder beside its program, as before.
+	if leftOutNoteFor(`logs\sing-box.log`) != leftOutNote {
+		t.Errorf("the note reads %q, want %q", leftOutNoteFor(`logs\sing-box.log`), leftOutNote)
+	}
+	installed := `C:\ProgramData\go-sing\logs\sing-box.log`
+	book := logBook{note: leftOutNoteFor(installed)}
+	for i := 0; i < maxSingBoxLines+1; i++ {
+		book.add(fmt.Sprint("[sing-box LOG] ", i), true)
+	}
+	if lines := book.take(); lines[0] != "[earlier lines of sing-box are in "+installed+"]" {
+		t.Errorf("the view begins with %q, want the note with the file's whole name", lines[0])
+	}
+}
+
 func TestQuietLogHasNoNoteAboutLinesLeftOut(t *testing.T) {
 	var book logBook
 	book.add("[12:00:00] Starting VPN connection...", false)

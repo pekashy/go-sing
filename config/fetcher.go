@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"go-sing/delivery"
+	"go-sing/internal/layout"
 	"io"
 	"net/http"
 	"os"
@@ -64,8 +65,11 @@ func (e *NotSavedError) Unwrap() error { return e.Cause }
 
 type Fetcher struct {
 	client *http.Client
-	// dir is empty for the folder go-sing-data beside go-sing.exe.
+	// dir is empty for the folder that place names.
 	dir string
+	// place is where the go-sing that is running keeps its files, or placeErr why that cannot be told.
+	place    layout.Layout
+	placeErr error
 	// mutex makes every change to app_config.json and config.json one step, and guards the fields below.
 	mutex sync.Mutex
 	// followed is the subscription whose answers may replace config.json: the saved one, or the one that the user
@@ -87,7 +91,22 @@ type Fetcher struct {
 }
 
 func NewFetcher() *Fetcher {
-	return NewFetcherIn("")
+	fetcher := NewFetcherIn("")
+	fetcher.place, fetcher.placeErr = layout.Current()
+	return fetcher
+}
+
+// Layout is where the go-sing that is running keeps its files; a fetcher that a test made for a folder is that of
+// a go-sing that was not installed.
+func (f *Fetcher) Layout() layout.Layout {
+	return f.place
+}
+
+// NewFetcherAt is NewFetcherIn for a go-sing whose program is where place says, as an installed one.
+func NewFetcherAt(place layout.Layout, dir string) *Fetcher {
+	fetcher := NewFetcherIn(dir)
+	fetcher.place = place
+	return fetcher
 }
 
 // NewFetcherIn is for tests, which must not touch the files of a go-sing that is in use.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"go-sing/config"
+	"go-sing/internal/layout"
 	"go-sing/internal/supervisor"
 	"os"
 	"path/filepath"
@@ -37,6 +38,9 @@ const (
 	Installed
 	// NoDataFolder is a go-sing that could not make the folder for sing-box and its config, and cannot work.
 	NoDataFolder
+	// Damaged is an installed go-sing whose sing-box.exe is gone or does not run. Only go-sing's installer puts
+	// that file in place, so there is nothing that go-sing could download.
+	Damaged
 )
 
 type Status struct {
@@ -68,9 +72,12 @@ type Controller struct {
 	// dataErr says why: a path joined to an empty dataDir would name a file in whatever folder go-sing was started in.
 	dataDir string
 	dataErr error
-	ctx     context.Context
-	cancel  context.CancelFunc
-	launch  func(ctx context.Context) (session, error)
+	// place tells an installed go-sing, which runs the sing-box.exe that came with it and hands the config to the
+	// process that runs sing-box, from one that keeps everything beside its program.
+	place  layout.Layout
+	ctx    context.Context
+	cancel context.CancelFunc
+	launch func(ctx context.Context, handover *supervisor.Handover) (session, error)
 
 	mutex   sync.Mutex
 	state   State
@@ -104,6 +111,7 @@ func NewController(logger Logger, fetcher *config.Fetcher) *Controller {
 		fetcher:    fetcher,
 		dataDir:    dataDir,
 		dataErr:    dataErr,
+		place:      fetcher.Layout(),
 		ctx:        ctx,
 		cancel:     cancel,
 		launch:     launchSupervisor,
@@ -142,7 +150,29 @@ func (c *Controller) configPath() string {
 }
 
 func (c *Controller) singBoxPath() string {
+	if c.place.Installed {
+		return c.place.SingBox()
+	}
 	return filepath.Join(c.dataDir, config.SingBoxExeName)
+}
+
+// SingBoxLogName is how to name sing-box's log file to the user.
+func (c *Controller) SingBoxLogName() string {
+	return c.place.LogName()
+}
+
+// handover is what the process that runs sing-box gets from an installed go-sing: the config as it is when the user
+// asks for the VPN, and not as it is once Windows' prompt is answered. It is nil for a go-sing that was not
+// installed, whose config that process reads itself.
+func (c *Controller) handover() (*supervisor.Handover, error) {
+	if !c.place.Installed {
+		return nil, nil
+	}
+	body, err := os.ReadFile(c.configPath())
+	if err != nil {
+		return nil, fmt.Errorf("cannot read %s: %w", config.SingBoxConfigFile, err)
+	}
+	return &supervisor.Handover{User: layout.CurrentUser(), Config: body}, nil
 }
 
 // StartVPN returns at once; how the session fares is logged and shows in Status.
@@ -249,10 +279,14 @@ func (c *Controller) runSession(launching context.Context, ended chan struct{}) 
 
 // superviseSession reports how the session ended, and whether that was the loss of a connection that was up.
 func (c *Controller) superviseSession(launching context.Context) (outcomeForUser string, lost bool) {
+	handover, err := c.handover()
+	if err != nil {
+		return "Error starting VPN: " + err.Error(), false
+	}
 	if !isElevated() {
 		c.logger.Log("Admin privileges required, launching sing-box with elevation...")
 	}
-	current, err := c.launch(launching)
+	current, err := c.launch(launching, handover)
 	if err != nil {
 		switch {
 		case c.ctx.Err() != nil:

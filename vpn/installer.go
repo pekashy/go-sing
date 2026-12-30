@@ -19,6 +19,8 @@ var (
 	tryOutTimeout     = 30 * time.Second
 	tryOutPause       = time.Second
 	presenceInterval  = 5 * time.Second
+	// damagedRetry is how often an installed go-sing tries a sing-box.exe that did not run.
+	damagedRetry = time.Minute
 )
 
 // rejection remembers a delivery config whose archive was of no use, so that
@@ -38,10 +40,18 @@ func (e errDelivery) Error() string { return e.cause.Error() }
 // KeepSingBoxInstalled returns after Shutdown.
 func (c *Controller) KeepSingBoxInstalled() {
 	if c.dataErr != nil {
-		c.logger.Log(fmt.Sprintf("Error: go-sing cannot keep sing-box and its config in its folder (%v). "+
-			"Move go-sing.exe to a folder that you can write to, and start it again.", c.dataErr))
+		if c.place.Installed {
+			c.logger.Log(fmt.Sprintf("Error: go-sing cannot keep its settings and the config (%v).", c.dataErr))
+		} else {
+			c.logger.Log(fmt.Sprintf("Error: go-sing cannot keep sing-box and its config in its folder (%v). "+
+				"Move go-sing.exe to a folder that you can write to, and start it again.", c.dataErr))
+		}
 		c.setAvailability(NoDataFolder)
 		<-c.ctx.Done()
+		return
+	}
+	if c.place.Installed {
+		c.watchOwnSingBox()
 		return
 	}
 	for _, leftover := range []string{newSingBoxName, archiveName, archiveName + ".tmp", licenseName + ".tmp"} {
@@ -88,6 +98,76 @@ func (c *Controller) KeepSingBoxInstalled() {
 	}
 }
 
+// watchOwnSingBox is KeepSingBoxInstalled for a go-sing that its installer put in place. Its sing-box.exe came with
+// it, into a folder that only an administrator can change: go-sing downloads none and replaces none, and only tells
+// whether the file is there and runs. The delivery config is fetched for the default subscription that it names.
+func (c *Controller) watchOwnSingBox() {
+	availability := c.checkInstalled()
+	c.setAvailability(availability)
+	if availability == Damaged && c.ctx.Err() == nil {
+		c.reportDamaged()
+	}
+
+	failures := 0
+	next := time.NewTimer(0)
+	defer next.Stop()
+	presence := time.NewTicker(presenceInterval)
+	defer presence.Stop()
+	lookAgain := time.Now().Add(damagedRetry)
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-c.wake:
+			// A session has ended, and nothing waited for that.
+			continue
+		case <-presence.C:
+			switch {
+			case c.singBoxVanished():
+				c.reportDamaged()
+				lookAgain = time.Now().Add(damagedRetry)
+			case c.Status().SingBox == Damaged && !time.Now().Before(lookAgain):
+				// A virus scanner may have held the file, or put it back.
+				lookAgain = time.Now().Add(damagedRetry)
+				c.tryInstalledAgain()
+			}
+			continue
+		case <-next.C:
+		}
+		delivery, err := c.fetcher.FetchDeliveryConfig(c.ctx)
+		switch {
+		case c.ctx.Err() != nil:
+			return
+		case err == nil:
+			c.onDelivery(delivery)
+			failures = 0
+			c.said = nil
+			next.Reset(recheckInterval)
+		default:
+			c.sayOnce("Warning: Could not fetch delivery config: " + err.Error())
+			delay := recheckInterval
+			if failures < len(retryDelays) {
+				delay = retryDelays[failures]
+			}
+			next.Reset(delay)
+			failures++
+		}
+	}
+}
+
+func (c *Controller) reportDamaged() {
+	c.logger.Log(fmt.Sprintf("Error: %s is missing or does not run, so the VPN cannot be started. "+
+		"Install go-sing again to put it back. If it goes missing again, a virus scanner may be taking it away.", c.singBoxPath()))
+}
+
+// lacking is what a sing-box.exe that is gone or does not run makes of this go-sing.
+func (c *Controller) lacking() Availability {
+	if c.place.Installed {
+		return Damaged
+	}
+	return Missing
+}
+
 func (c *Controller) retryDelay(failures int) time.Duration {
 	delay := recheckInterval
 	if failures < len(retryDelays) {
@@ -121,19 +201,19 @@ func (c *Controller) singBoxVanished() bool {
 	if _, err := os.Stat(c.singBoxPath()); !os.IsNotExist(err) {
 		return false
 	}
-	c.setAvailability(Missing)
+	c.setAvailability(c.lacking())
 	return true
 }
 
 func (c *Controller) checkInstalled() Availability {
 	if _, err := os.Stat(c.singBoxPath()); err != nil {
-		return Missing
+		return c.lacking()
 	}
 	if err := c.tryOut(c.singBoxPath()); err != nil {
 		if c.ctx.Err() == nil {
 			c.logger.Log(fmt.Sprintf("The installed %s does not run (%v)", config.SingBoxExeName, err))
 		}
-		return Missing
+		return c.lacking()
 	}
 	return Installed
 }
@@ -232,7 +312,7 @@ func (c *Controller) refresh() error {
 
 // tryInstalledAgain gives a sing-box.exe that did not run another chance: a virus scanner may only have held it.
 func (c *Controller) tryInstalledAgain() {
-	if c.Status().SingBox != Missing {
+	if c.Status().SingBox != c.lacking() {
 		return
 	}
 	if _, err := os.Stat(c.singBoxPath()); err != nil {
