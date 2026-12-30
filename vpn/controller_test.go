@@ -210,7 +210,7 @@ func TestSessionFromStartToStop(t *testing.T) {
 	eventually(t, "the log should say that the connection is stopped", func() bool {
 		return r.log.count("VPN connection stopped") == 1
 	})
-	if lower := strings.ToLower(r.log.all()); strings.Contains(lower, "error") || strings.Contains(lower, "lost") {
+	if lower := strings.ToLower(r.log.all()); strings.Contains(lower, "error") || strings.Contains(lower, "lost") || strings.Contains(r.log.all(), lostNote) {
 		t.Errorf("a session that went well is logged as a failure:\n%s", r.log.all())
 	}
 	if !strings.Contains(r.log.all(), "[sing-box] INFO[0005] sing-box closed") {
@@ -277,19 +277,22 @@ func TestSingBoxThatFailsToStart(t *testing.T) {
 	eventually(t, "the failure should be logged", func() bool {
 		return r.log.count("Error starting VPN: sing-box exited with code 1") == 1
 	})
-	if r.log.count("VPN connection established") != 0 || r.log.count("open tun: Access is denied") != 1 {
+	if r.log.count("VPN connection established") != 0 || r.log.count("open tun: Access is denied") != 1 || r.log.count(lostNote) != 0 {
 		t.Errorf("want sing-box's reason and no claim of a connection; the log:\n%s", r.log.all())
 	}
 }
 
 func TestSingBoxThatDiesWhileRunning(t *testing.T) {
 	r := newRig(t)
+	var losses atomic.Int32
+	r.controller.OnLost(func() { losses.Add(1) })
 	r.startAndRun()
 	r.session.send(supervisor.MsgExited, "1")
 	r.waitFor(Stopped)
-	eventually(t, "the loss should be logged", func() bool {
-		return r.log.count("VPN connection lost: sing-box exited with code 1") == 1
+	eventually(t, "the loss should be logged, and that traffic goes past the VPN now", func() bool {
+		return r.log.count("VPN connection lost: sing-box exited with code 1") == 1 && r.log.count(lostNote) == 1
 	})
+	eventually(t, "the window should be told of the loss", func() bool { return losses.Load() == 1 })
 
 	// The next session must be a new one.
 	r.session = newFakeSession()
@@ -301,12 +304,15 @@ func TestSingBoxThatDiesWhileRunning(t *testing.T) {
 
 func TestSupervisorThatVanishes(t *testing.T) {
 	r := newRig(t)
+	var losses atomic.Int32
+	r.controller.OnLost(func() { losses.Add(1) })
 	r.startAndRun()
 	r.session.send(supervisor.EventLost, "")
 	r.waitFor(Stopped)
 	eventually(t, "the loss should be logged", func() bool {
-		return r.log.count("VPN connection lost: the process that runs sing-box is gone") == 1
+		return r.log.count("VPN connection lost: the process that runs sing-box is gone") == 1 && r.log.count(lostNote) == 1
 	})
+	eventually(t, "the window should be told of the loss", func() bool { return losses.Load() == 1 })
 	if !isClosed(r.session.closed) {
 		t.Errorf("the session was not closed")
 	}
@@ -469,5 +475,65 @@ func TestPathsAreNextToTheExecutable(t *testing.T) {
 	}
 	if path, err := fetcher.ConfigPath(); err != nil || path != controller.configPath() {
 		t.Errorf("the config is saved at %q (%v) and looked for at %q", path, err, controller.configPath())
+	}
+}
+
+// A go-sing in a folder that the user cannot write to, as in Program Files, must not fall back on the folder it was
+// started in: it would delete, download and run files there.
+func TestFolderThatCannotBeMade(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write to any folder")
+	}
+	locked := t.TempDir()
+	if err := os.Chmod(locked, 0555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0755) })
+	if os.WriteFile(filepath.Join(locked, "probe"), nil, 0644) == nil {
+		t.Skip("this system lets the test write to a read-only folder")
+	}
+	work := t.TempDir()
+	t.Chdir(work)
+	bait := []string{config.SingBoxExeName, config.SingBoxConfigFile, newSingBoxName, archiveName, licenseName + ".tmp"}
+	for _, name := range bait {
+		if err := os.WriteFile(name, []byte("the user's own"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hurry(t)
+	d := newDeliveryServer(t, "1.0", zipOf(t, inArchivePath, standIn(t)))
+
+	log := &recorder{}
+	controller := NewController(log, config.NewFetcherIn(filepath.Join(locked, config.GoSingDataDir)))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		controller.LookAfterSingBox()
+	}()
+	t.Cleanup(func() {
+		controller.cancel()
+		<-done
+	})
+
+	eventually(t, "go-sing should say that it cannot use its folder", func() bool {
+		return log.count("Move go-sing.exe to a folder that you can write to") == 1
+	})
+	if status := controller.Status(); status.SingBox != NoDataFolder {
+		t.Errorf("sing-box's availability is %v, want NoDataFolder", status.SingBox)
+	}
+	if err := controller.StartVPN(); err == nil || !strings.Contains(err.Error(), "data directory") {
+		t.Errorf("Start returned %v, want the reason that go-sing has no folder", err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	for _, name := range bait {
+		if content, err := os.ReadFile(name); err != nil || string(content) != "the user's own" {
+			t.Errorf("%s in the folder that go-sing was started in was changed: %q, %v", name, content, err)
+		}
+	}
+	if entries, _ := os.ReadDir(work); len(entries) != len(bait) {
+		t.Errorf("the folder that go-sing was started in holds %d files, want the %d that were there", len(entries), len(bait))
+	}
+	if d.count("/archive") != 0 {
+		t.Errorf("sing-box was downloaded although there is nowhere to put it")
 	}
 }

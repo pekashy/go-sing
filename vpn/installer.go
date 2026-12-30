@@ -37,6 +37,13 @@ func (e errDelivery) Error() string { return e.cause.Error() }
 
 // KeepSingBoxInstalled returns after Shutdown.
 func (c *Controller) KeepSingBoxInstalled() {
+	if c.dataErr != nil {
+		c.logger.Log(fmt.Sprintf("Error: go-sing cannot keep sing-box and its config in its folder (%v). "+
+			"Move go-sing.exe to a folder that you can write to, and start it again.", c.dataErr))
+		c.setAvailability(NoDataFolder)
+		<-c.ctx.Done()
+		return
+	}
 	for _, leftover := range []string{newSingBoxName, archiveName, archiveName + ".tmp", licenseName + ".tmp"} {
 		os.Remove(filepath.Join(c.dataDir, leftover))
 	}

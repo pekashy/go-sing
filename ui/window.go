@@ -131,6 +131,9 @@ func startButton(status vpn.Status, haveConfig func() bool) (label string, enabl
 		return "Start", false
 	case status.SingBox == vpn.Checking:
 		return "Initializing...", false
+	case status.SingBox == vpn.NoDataFolder:
+		// The log says why, and what to do.
+		return "No Data Folder", false
 	case status.SingBox == vpn.Missing:
 		return "Downloading...", false
 	case !haveConfig():

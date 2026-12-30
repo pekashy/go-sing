@@ -35,6 +35,8 @@ const (
 	Checking Availability = iota
 	Missing
 	Installed
+	// NoDataFolder is a go-sing that could not make the folder for sing-box and its config, and cannot work.
+	NoDataFolder
 )
 
 type Status struct {
@@ -62,7 +64,10 @@ type session interface {
 type Controller struct {
 	logger  Logger
 	fetcher *config.Fetcher
+	// dataDir is where sing-box and its config are kept. It is empty if go-sing could not make the folder, and
+	// dataErr says why: a path joined to an empty dataDir would name a file in whatever folder go-sing was started in.
 	dataDir string
+	dataErr error
 	ctx     context.Context
 	cancel  context.CancelFunc
 	launch  func(ctx context.Context) (session, error)
@@ -79,6 +84,7 @@ type Controller struct {
 	pending    *build
 	onChange   func()
 	onDelivery func(*config.DeliveryConfig)
+	onLost     func()
 	// wake makes the installer look again without waiting for its next turn.
 	wake chan struct{}
 	// said and rejected belong to the installer's goroutine.
@@ -87,19 +93,23 @@ type Controller struct {
 }
 
 func NewController(logger Logger, fetcher *config.Fetcher) *Controller {
-	// A fetcher that cannot name the folder says why whenever it is asked to read or write.
-	dataDir, _ := fetcher.DataDir()
+	dataDir, dataErr := fetcher.DataDir()
+	if dataErr != nil {
+		dataDir = ""
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 
 	return &Controller{
 		logger:     logger,
 		fetcher:    fetcher,
 		dataDir:    dataDir,
+		dataErr:    dataErr,
 		ctx:        ctx,
 		cancel:     cancel,
 		launch:     launchSupervisor,
 		onChange:   func() {},
 		onDelivery: func(*config.DeliveryConfig) {},
+		onLost:     func() {},
 		wake:       make(chan struct{}, 1),
 	}
 }
@@ -111,6 +121,14 @@ func (c *Controller) OnChange(onChange func()) {
 
 func (c *Controller) OnDeliveryConfig(onDelivery func(*config.DeliveryConfig)) {
 	c.onDelivery = onDelivery
+}
+
+// lostNote follows the news that a VPN connection was lost: go-sing has no kill switch.
+const lostNote = "Your traffic now goes over your usual connection, outside the VPN. Press Start to connect again."
+
+// OnLost names the function to call when a VPN connection ends that the user did not stop.
+func (c *Controller) OnLost(onLost func()) {
+	c.onLost = onLost
 }
 
 func (c *Controller) Status() Status {
@@ -133,6 +151,10 @@ func (c *Controller) StartVPN() error {
 	if c.state != Stopped || c.ctx.Err() != nil {
 		c.mutex.Unlock()
 		return nil
+	}
+	if c.dataErr != nil {
+		c.mutex.Unlock()
+		return c.dataErr
 	}
 	if c.singBox != Installed {
 		c.mutex.Unlock()
@@ -204,7 +226,7 @@ func (c *Controller) Shutdown() {
 }
 
 func (c *Controller) runSession(launching context.Context, ended chan struct{}) {
-	outcome := c.superviseSession(launching)
+	outcome, lost := c.superviseSession(launching)
 
 	c.mutex.Lock()
 	c.state = Stopped
@@ -214,12 +236,19 @@ func (c *Controller) runSession(launching context.Context, ended chan struct{}) 
 	if outcome != "" {
 		c.logger.Log(outcome)
 	}
+	if lost {
+		c.logger.Log(lostNote)
+	}
 	close(ended)
 	c.onChange()
+	if lost {
+		c.onLost()
+	}
 	c.wakeInstaller()
 }
 
-func (c *Controller) superviseSession(launching context.Context) (outcomeForUser string) {
+// superviseSession reports how the session ended, and whether that was the loss of a connection that was up.
+func (c *Controller) superviseSession(launching context.Context) (outcomeForUser string, lost bool) {
 	if !isElevated() {
 		c.logger.Log("Admin privileges required, launching sing-box with elevation...")
 	}
@@ -227,11 +256,11 @@ func (c *Controller) superviseSession(launching context.Context) (outcomeForUser
 	if err != nil {
 		switch {
 		case c.ctx.Err() != nil:
-			return ""
+			return "", false
 		case launching.Err() != nil:
-			return "VPN connection stopped"
+			return "VPN connection stopped", false
 		}
-		return "Error starting VPN: " + err.Error()
+		return "Error starting VPN: " + err.Error(), false
 	}
 	defer current.Close()
 
@@ -260,7 +289,7 @@ func (c *Controller) superviseSession(launching context.Context) (outcomeForUser
 					c.logger.Log("VPN connection established")
 				}
 			case supervisor.MsgError:
-				return "Error starting VPN: " + event.Text
+				return "Error starting VPN: " + event.Text, false
 			case supervisor.MsgExited:
 				return c.exitMessage("sing-box exited with code " + event.Text)
 			default:
@@ -300,17 +329,17 @@ func (c *Controller) becomeRunning() bool {
 	return starting
 }
 
-func (c *Controller) exitMessage(how string) string {
+func (c *Controller) exitMessage(how string) (string, bool) {
 	c.mutex.Lock()
 	state := c.state
 	c.mutex.Unlock()
 	switch state {
 	case Stopping:
-		return "VPN connection stopped"
+		return "VPN connection stopped", false
 	case Starting:
-		return "Error starting VPN: " + how
+		return "Error starting VPN: " + how, false
 	default:
-		return "VPN connection lost: " + how
+		return "VPN connection lost: " + how, true
 	}
 }
 
