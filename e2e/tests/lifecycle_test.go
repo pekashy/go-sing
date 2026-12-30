@@ -313,6 +313,7 @@ func TestStopWhileSingBoxIsStillStarting(t *testing.T) {
 		}))
 
 		app.mustPress("start")
+		record := s.waitLaunches(1)[0]
 		s.waitSingBoxRunning()
 		s.eventually("Stop should be usable while sing-box is still starting", 10*time.Second, func() (bool, string) {
 			return app.press("stop"), "it stays disabled"
@@ -320,6 +321,13 @@ func TestStopWhileSingBoxIsStillStarting(t *testing.T) {
 		s.waitNoSingBox("Stop should end a sing-box that has not finished starting")
 		app.waitStopped()
 		app.assertNoConnectionClaimed("sing-box never finished starting")
+		// A sing-box that is still starting is asked to shut down too, and the stand-in answers as sing-box does.
+		if reason := s.exitReason(record.PID); reason != "interrupt" {
+			t.Errorf("sing-box was ended without being asked to shut down (the reason it left: %q)", reason)
+		}
+		if log := s.readData(filepath.Join("logs", "sing-box.log")); strings.Contains(log, "was ended") {
+			t.Errorf("sing-box's log file says that it was ended by force:\n%s", indent(lastLines(log, 5)))
+		}
 	})
 }
 
