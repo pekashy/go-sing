@@ -27,6 +27,7 @@ type Delivery struct {
 	DefaultSubscriptionURL string `json:"default_subscription_url"`
 	SingBoxLicenseFile     string `json:"sing_box_license_file"`
 	SingBoxZipURL          string `json:"sing_box_zip_url"`
+	SingBoxZipSHA256       string `json:"sing_box_zip_sha256"`
 	SingBoxVersion         string `json:"sing_box_version"`
 	InArchiveExecPath      string `json:"in_archive_exec_path"`
 }

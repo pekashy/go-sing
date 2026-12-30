@@ -26,10 +26,14 @@ func checkSingBoxConfig(data []byte) error {
 	return fmt.Errorf("%w: it has none of a config's sections", errNotAConfig)
 }
 
-// asStrictJSON drops what sing-box's config reader accepts beyond JSON: a byte
-// order mark, comments, and a comma before a closing bracket.
+// byteOrderMark is what Windows' editors put before a file saved as "UTF-8 with BOM". sing-box's config reader
+// refuses a file that begins with it, so go-sing saves a config without it.
+var byteOrderMark = []byte("\xef\xbb\xbf")
+
+// asStrictJSON drops what sing-box's config reader accepts beyond JSON, comments and a comma before a closing
+// bracket, and the byte order mark that go-sing removes before it saves a config.
 func asStrictJSON(data []byte) []byte {
-	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+	data = bytes.TrimPrefix(data, byteOrderMark)
 	strict := make([]byte, 0, len(data))
 	inString := false
 	for i := 0; i < len(data); i++ {

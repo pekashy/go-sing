@@ -3,7 +3,10 @@ package vpn
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"go-sing/config"
 	"go-sing/internal/supervisor"
 	"maps"
@@ -31,6 +34,8 @@ type deliveryServer struct {
 	version string
 	path    string
 	archive []byte
+	// checksum is what the delivery config gives as the archive's SHA-256; empty means the true one.
+	checksum string
 }
 
 func newDeliveryServer(t *testing.T, version string, archive []byte) *deliveryServer {
@@ -49,8 +54,12 @@ func (d *deliveryServer) serve(w http.ResponseWriter, r *http.Request) {
 	if broken {
 		d.breaks[r.URL.Path]--
 	}
-	down, stall, silent, version, path, archive := d.down, d.stall, d.silent, d.version, d.path, d.archive
+	down, stall, silent, version, path, archive, checksum := d.down, d.stall, d.silent, d.version, d.path, d.archive, d.checksum
 	d.mutex.Unlock()
+	if checksum == "" {
+		sum := sha256.Sum256(archive)
+		checksum = hex.EncodeToString(sum[:])
+	}
 
 	if broken {
 		// A body shorter than its stated length ends the download as a dropped connection does.
@@ -69,6 +78,7 @@ func (d *deliveryServer) serve(w http.ResponseWriter, r *http.Request) {
 			DefaultSubscriptionURL: d.server.URL + "/subscription",
 			SingBoxLicenseFile:     d.server.URL + "/license",
 			SingBoxZipURL:          d.server.URL + "/archive",
+			SingBoxZipSHA256:       checksum,
 			SingBoxVersion:         version,
 			InArchiveExecPath:      path,
 		})
@@ -393,19 +403,22 @@ func TestDeliveryOutage(t *testing.T) {
 func TestArchiveThatIsOfNoUse(t *testing.T) {
 	program := standIn(t)
 	cases := map[string]struct {
-		archive []byte
-		logged  string
-		breaks  map[string]int
+		archive  []byte
+		logged   string
+		breaks   map[string]int
+		checksum string
 	}{
-		"sing-box.exe is not where the delivery config says": {zipOf(t, "elsewhere/sing-box.exe", program), "not found in the archive", nil},
-		"sing-box.exe does not run":                          {zipOf(t, inArchivePath, notAProgram), "trying out the downloaded sing-box.exe", nil},
-		"the licence breaks off once first":                  {zipOf(t, "elsewhere/sing-box.exe", program), "not found in the archive", map[string]int{"/license": 1}},
-		"the archive breaks off twice first":                 {zipOf(t, "elsewhere/sing-box.exe", program), "not found in the archive", map[string]int{"/archive": 2}},
+		"sing-box.exe is not where the delivery config says": {zipOf(t, "elsewhere/sing-box.exe", program), "not found in the archive", nil, ""},
+		"sing-box.exe does not run":                          {zipOf(t, inArchivePath, notAProgram), "trying out the downloaded sing-box.exe", nil, ""},
+		"the licence breaks off once first":                  {zipOf(t, "elsewhere/sing-box.exe", program), "not found in the archive", map[string]int{"/license": 1}, ""},
+		"the archive breaks off twice first":                 {zipOf(t, "elsewhere/sing-box.exe", program), "not found in the archive", map[string]int{"/archive": 2}, ""},
+		// As when a new version is named with the SHA-256 of the one before.
+		"the archive is not the one that the delivery config names": {zipOf(t, inArchivePath, program), "SHA-256", nil, strings.Repeat("0", 64)},
 	}
 	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {
 			d := newDeliveryServer(t, "1.0", test.archive)
-			d.set(func(d *deliveryServer) { d.breaks = maps.Clone(test.breaks) })
+			d.set(func(d *deliveryServer) { d.breaks, d.checksum = maps.Clone(test.breaks), test.checksum })
 			r := newInstallerRig(t, nil, "")
 			r.runInstaller()
 
@@ -427,7 +440,9 @@ func TestArchiveThatIsOfNoUse(t *testing.T) {
 			}
 
 			// A delivery config that changes is a reason to fetch again.
-			d.set(func(d *deliveryServer) { d.version, d.archive = "1.1", zipOf(t, inArchivePath, program) })
+			d.set(func(d *deliveryServer) {
+				d.version, d.archive, d.checksum = "1.1", zipOf(t, inArchivePath, program), ""
+			})
 			r.waitInstalled("1.1")
 		})
 	}
@@ -619,8 +634,14 @@ func TestSingBoxThatAScannerHolds(t *testing.T) {
 		eventually(t, "sing-box should count as installed once it runs", func() bool {
 			return r.controller.Status().SingBox == Installed
 		})
+		// Only a delivery server that answers lets the installer download; a sing-box that is still taken for
+		// a damaged one would be.
+		asked := d.count("/delivery")
+		d.set(func(d *deliveryServer) { d.down = false })
+		eventually(t, "the delivery config should be fetched once the server is back", func() bool { return d.count("/delivery") > asked })
+		time.Sleep(100 * time.Millisecond)
 		if d.count("/archive") != 0 {
-			t.Errorf("the archive was fetched although the installed sing-box turned out to run")
+			t.Errorf("the archive was fetched although the installed sing-box turned out to run:\n%s", r.log.all())
 		}
 	})
 
@@ -632,9 +653,16 @@ func TestSingBoxThatAScannerHolds(t *testing.T) {
 		r.mark(hangMark)
 		r.controller.singBox = Checking
 
+		began := time.Now()
 		r.runInstaller()
+		eventually(t, "the installer should have tried sing-box out", func() bool { return r.controller.Status().SingBox != Checking })
+		if took := time.Since(began); took < tryOutTimeout {
+			t.Fatalf("the try-out ended after %v, before its time limit of %v: the stand-in did not hang", took, tryOutTimeout)
+		}
 		eventually(t, "the delivery config should be fetched", func() bool { return d.count("/delivery") == 1 })
-		if r.controller.Status().SingBox != Installed || d.count("/archive") != 0 {
+		// Give a download that should not happen the time to begin.
+		time.Sleep(100 * time.Millisecond)
+		if r.controller.Status().SingBox != Installed || d.count("/archive") != 0 || d.count("/license") != 0 {
 			t.Errorf("a sing-box that was only slow was taken for a damaged one:\n%s", r.log.all())
 		}
 	})
@@ -729,5 +757,73 @@ func TestDownloadedFileGetsItsNameOnlyWhenWhole(t *testing.T) {
 	}
 	if content, _ := os.ReadFile(target); string(content) != "more than eight bytes" {
 		t.Errorf("the downloaded file holds %q", content)
+	}
+}
+
+func TestArchiveThatDiffersFromItsChecksumIsNotUnpacked(t *testing.T) {
+	program := standIn(t)
+	archive := zipOf(t, inArchivePath, program)
+	d := newDeliveryServer(t, "1.0", archive)
+	d.set(func(d *deliveryServer) { d.checksum = strings.Repeat("0", 64) })
+	r := newInstallerRig(t, nil, "")
+	r.runInstaller()
+
+	eventually(t, "the installer should say that the archive differs from its checksum", func() bool { return r.log.count("SHA-256") > 0 })
+	if files := r.dataFiles(); strings.Contains(files, config.SingBoxExeName) || strings.Contains(files, newSingBoxName) {
+		t.Errorf("the archive was unpacked although it is not the one that the delivery config names: %s", files)
+	}
+
+	// The same delivery config with the checksum written in capitals.
+	sum := sha256.Sum256(archive)
+	d.set(func(d *deliveryServer) { d.checksum = strings.ToUpper(hex.EncodeToString(sum[:])) })
+	r.waitInstalled("1.0")
+	if !r.installedIs(program) {
+		t.Errorf("sing-box.exe is not the program from the archive")
+	}
+}
+
+func TestLicenceThatCannotBeFetchedDoesNotStopTheInstall(t *testing.T) {
+	program := standIn(t)
+	d := newDeliveryServer(t, "1.0", zipOf(t, inArchivePath, program))
+	d.set(func(d *deliveryServer) { d.breaks = map[string]int{"/license": 1000} })
+	r := newInstallerRig(t, nil, "")
+	r.controller.singBox = Checking
+	r.runInstaller()
+
+	r.waitInstalled("1.0")
+	if !r.installedIs(program) {
+		t.Errorf("sing-box.exe is not the program from the archive")
+	}
+	if r.log.count("Could not download sing-box's license") != 1 {
+		t.Errorf("want one warning about the licence; the log:\n%s", r.log.all())
+	}
+	if d.count("/archive") != 1 {
+		t.Errorf("the archive was fetched %d times, want once", d.count("/archive"))
+	}
+}
+
+func TestEntryLargerThanTheLimitIsNotUnpacked(t *testing.T) {
+	defer func(limit int64) { maxSingBoxSize = limit }(maxSingBoxSize)
+	maxSingBoxSize = 8
+	dir := t.TempDir()
+	archive, target := filepath.Join(dir, archiveName), filepath.Join(dir, newSingBoxName)
+	if err := os.WriteFile(archive, zipOf(t, inArchivePath, []byte("more than eight bytes")), 0644); err != nil {
+		t.Fatal(err)
+	}
+	err := extractFile(archive, inArchivePath, target)
+	var unusable errUnusable
+	if !errors.As(err, &unusable) {
+		t.Fatalf("unpacking a sing-box.exe beyond the limit returned %v, want an archive that is of no use", err)
+	}
+	if content, err := os.ReadFile(target); err == nil && len(content) > 0 {
+		t.Errorf("a part of the file was unpacked: %q", content)
+	}
+
+	maxSingBoxSize = 1 << 20
+	if err := extractFile(archive, inArchivePath, target); err != nil {
+		t.Fatal(err)
+	}
+	if content, _ := os.ReadFile(target); string(content) != "more than eight bytes" {
+		t.Errorf("the unpacked file holds %q", content)
 	}
 }

@@ -102,6 +102,11 @@ func TestAnswerThatIsAnErrorOrTooLargeIsRefused(t *testing.T) {
 	padded := func(size int) string {
 		return `{"log": {}, "note": "` + strings.Repeat("x", size-len(`{"log": {}, "note": ""}`)) + `"}`
 	}
+	paddedDelivery := func(size int) string {
+		delivery := `{"sing_box_version": "1.0", "sing_box_zip_url": "https://example.com/sing-box.zip", ` +
+			`"sing_box_zip_sha256": "` + strings.Repeat("ab", 32) + `", "in_archive_exec_path": "sing-box.exe", "note": ""}`
+		return strings.Replace(delivery, `"note": ""`, `"note": "`+strings.Repeat("x", size-len(delivery))+`"`, 1)
+	}
 
 	status = http.StatusNotFound
 	if _, err := fetcher.FetchConfig(server.URL); err == nil || !strings.Contains(err.Error(), "404") {
@@ -126,11 +131,11 @@ func TestAnswerThatIsAnErrorOrTooLargeIsRefused(t *testing.T) {
 		t.Errorf("config.json is not the last config that was accepted")
 	}
 
-	body = padded(maxDeliverySize)
+	body = paddedDelivery(maxDeliverySize)
 	if _, err := fetcher.FetchDeliveryConfig(context.Background()); err != nil {
 		t.Errorf("a delivery config of exactly the largest size was refused: %v", err)
 	}
-	body = padded(maxDeliverySize + 1)
+	body = paddedDelivery(maxDeliverySize + 1)
 	if _, err := fetcher.FetchDeliveryConfig(context.Background()); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Errorf("a delivery config one byte over the largest size was taken: %v", err)
 	}

@@ -3,6 +3,8 @@
 package e2e
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,12 +13,17 @@ import (
 func (s *scenario) release(version string, exe []byte) Delivery {
 	inArchive := "sing-box-" + version + "-windows-amd64/" + singBoxExe
 	archive := "/release/sing-box-" + version + ".zip"
-	s.content.Handle(archive, serveBytes(makeZip(inArchive, exe), "application/zip"))
+	// makeZip makes the same bytes of the same file each time, so a test that serves the archive in its own way
+	// matches this checksum.
+	zipped := makeZip(inArchive, exe)
+	sum := sha256.Sum256(zipped)
+	s.content.Handle(archive, serveBytes(zipped, "application/zip"))
 	s.content.Handle("/license", serveBytes([]byte("the sing-box licence, as served to the tests\n"), "text/plain"))
 	return Delivery{
 		DefaultSubscriptionURL: s.content.URL + "/sub/default",
 		SingBoxLicenseFile:     s.content.URL + "/license",
 		SingBoxZipURL:          s.content.URL + archive,
+		SingBoxZipSHA256:       hex.EncodeToString(sum[:]),
 		SingBoxVersion:         version,
 		InArchiveExecPath:      inArchive,
 	}

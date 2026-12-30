@@ -3,6 +3,8 @@ package vpn
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"go-sing/config"
@@ -10,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -18,15 +21,16 @@ const (
 	archiveName = "sing-box.zip"
 	// newSingBoxName must end in .exe, or Windows will not run the file to try it out.
 	newSingBoxName = "sing-box.new.exe"
-	maxSingBoxSize = 1 << 30
 )
 
 var (
 	stallTimeout    = 60 * time.Second
 	maxDownloadSize = int64(1 << 30)
+	maxSingBoxSize  = int64(1 << 30)
 )
 
-// errUnusable marks an archive that arrived whole and does not hold a sing-box that runs.
+// errUnusable marks an archive that arrived whole and is of no use: it is not the archive that the delivery config
+// names, or it holds no sing-box that runs. Fetching it again would bring the same archive.
 type errUnusable struct{ cause error }
 
 func (e errUnusable) Error() string { return e.cause.Error() }
@@ -40,9 +44,12 @@ func (c *Controller) download(delivery *config.DeliveryConfig) (*build, error) {
 
 	c.sayOnce("Starting sing-box download...")
 
-	c.sayOnce("Downloading license file...")
-	if err := c.downloadFile(delivery.SingBoxLicenseFile, filepath.Join(c.dataDir, licenseName)); err != nil {
-		return nil, fmt.Errorf("downloading license: %w", err)
+	if delivery.SingBoxLicenseFile != "" {
+		c.sayOnce("Downloading license file...")
+		if err := c.downloadFile(delivery.SingBoxLicenseFile, filepath.Join(c.dataDir, licenseName)); err != nil {
+			// The licence is for the user to read; sing-box runs without it.
+			c.sayOnce(fmt.Sprintf("Warning: Could not download sing-box's license from %s: %v", delivery.SingBoxLicenseFile, err))
+		}
 	}
 
 	c.sayOnce("Downloading sing-box.zip...")
@@ -50,6 +57,10 @@ func (c *Controller) download(delivery *config.DeliveryConfig) (*build, error) {
 	defer os.Remove(archive)
 	if err := c.downloadFile(delivery.SingBoxZipURL, archive); err != nil {
 		return nil, fmt.Errorf("downloading zip: %w", err)
+	}
+	// What is in the archive runs with administrator rights, so it must be the archive that the delivery config names.
+	if err := checkSHA256(archive, delivery.SingBoxZipSHA256); err != nil {
+		return nil, fmt.Errorf("checking sing-box.zip: %w", err)
 	}
 
 	c.sayOnce("Extracting sing-box.zip...")
@@ -137,6 +148,25 @@ func (c *Controller) downloadTo(ctx context.Context, url, path string, stalled *
 	return err
 }
 
+// checkSHA256 compares the file's SHA-256 with want, which is in hexadecimal.
+func checkSHA256(path, want string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(hash.Sum(nil)); !strings.EqualFold(got, strings.TrimSpace(want)) {
+		// A download that breaks off fails before this, so another archive is on the server, or the delivery config
+		// names the wrong SHA-256.
+		return errUnusable{fmt.Errorf("its SHA-256 is %s, and the delivery config expects %s: the file was changed, or the delivery config is wrong", got, want)}
+	}
+	return nil
+}
+
 func extractFile(archive, name, target string) error {
 	reader, err := zip.OpenReader(archive)
 	if err != nil {
@@ -148,6 +178,9 @@ func extractFile(archive, name, target string) error {
 		if file.Name != name {
 			continue
 		}
+		if file.UncompressedSize64 > uint64(maxSingBoxSize) {
+			return errUnusable{fmt.Errorf("%s unpacks to %d MiB, more than the %d MiB that go-sing takes", name, file.UncompressedSize64>>20, maxSingBoxSize>>20)}
+		}
 		source, err := file.Open()
 		if err != nil {
 			return err
@@ -158,7 +191,11 @@ func extractFile(archive, name, target string) error {
 		if err != nil {
 			return err
 		}
-		_, err = io.Copy(out, io.LimitReader(source, maxSingBoxSize))
+		written, err := io.Copy(out, io.LimitReader(source, maxSingBoxSize+1))
+		if err == nil && written > maxSingBoxSize {
+			// A cut-off sing-box.exe must not be run, not even to try it out.
+			err = errUnusable{fmt.Errorf("%s unpacks to more than the %d MiB that go-sing takes", name, maxSingBoxSize>>20)}
+		}
 		if err == nil {
 			err = out.Sync()
 		}

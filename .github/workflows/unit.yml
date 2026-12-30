@@ -18,6 +18,8 @@ jobs:
         include:
           - os: ubuntu-24.04
             packages: ./config/... ./vpn/... ./internal/...
+            # Downloads the sing-box that the built-in delivery config names, to check it against its SHA-256.
+            network-tests: '1'
           # The window's packages need a C compiler and OpenGL headers, which only the Windows runner has ready.
           - os: windows-latest
             packages: . ./config/... ./vpn/... ./internal/... ./ui/...
@@ -33,6 +35,8 @@ jobs:
 
       - name: Test
         shell: bash
+        env:
+          GO_SING_NETWORK_TESTS: ${{ matrix.network-tests }}
         run: |
           set -o pipefail
           if go test -count=1 ${{ matrix.packages }} 2>&1 | tee test.log; then

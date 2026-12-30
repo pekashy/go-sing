@@ -40,6 +40,9 @@ type App struct {
 	closing  atomic.Bool
 	quitOnce sync.Once
 	shutOnce sync.Once
+	// refusedDefault logs once that the default subscription waits for a damaged settings file; the delivery config
+	// is looked at every hour.
+	refusedDefault sync.Once
 	// letNextStart frees the way for a go-sing that is started while this one ends.
 	letNextStart func()
 }
