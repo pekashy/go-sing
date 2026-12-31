@@ -28,8 +28,9 @@ MESA_VERSION=26.3.3
 MESA_SHA256=13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c
 SINGBOX_VERSION=1.12.0-rc.4
 SINGBOX_SHA256=db397551845fdaf901e10dbcc25a5fabebd2a22a0f7fb49db0e6c9d96cd4a51f
-# go-sing 1.1 as released, which the upgrade test runs before it puts the go-sing under test in its place.
+# go-sing 1.1 and 1.2 as released, which the upgrade tests run before the go-sing under test takes their place.
 RELEASE11_SHA256=d1c14cbe8d5244b63886a4aba1e5d50d4f3c705d7649128159aca1bd6387d992
+RELEASE12_SHA256=e09dff746976e369c25f90d1e2b9fde44ee1f187f058fb429cec4920a6f91f27
 
 results="${GOSING_E2E_RESULTS:-$VM_DIR/results/$VM_NAME/$(date +%Y%m%d-%H%M%S)}"
 stage="$VM_DIR/stage/$VM_NAME"
@@ -79,6 +80,24 @@ release11="$DL_DIR/go-sing-1.1.exe"
 fetch "https://github.com/pekashy/go-sing/releases/download/v1.1/go-sing.exe" "$release11"
 sha_check 256 "$RELEASE11_SHA256" "$release11"
 cp "$release11" "$stage/go-sing-1.1.exe"
+release12="$DL_DIR/go-sing-1.2.exe"
+fetch "https://github.com/pekashy/go-sing/releases/download/v1.2/go-sing.exe" "$release12"
+sha_check 256 "$RELEASE12_SHA256" "$release12"
+cp "$release12" "$stage/go-sing-1.2.exe"
+
+# --- go-sing's installer: what it is made of, and Inno Setup, which makes it in the VM ---
+# INNO_VERSION and INNO_SHA256, which the release workflow reads from the same file.
+. "$REPO_DIR/installer/inno-setup.env"
+inno="$DL_DIR/innosetup-$INNO_VERSION.exe"
+fetch "https://github.com/jrsoftware/issrc/releases/download/is-${INNO_VERSION//./_}/innosetup-$INNO_VERSION.exe" "$inno"
+sha_check 256 "$INNO_SHA256" "$inno"
+cp "$inno" "$stage/innosetup.exe"
+# The sing-box that a release would bring, which is the one that delivery/delivery_config.json names.
+python3 "$REPO_DIR/installer/stage.py" "$stage/pack" --cache "$DL_DIR"
+mkdir "$stage/installer"
+cp -r "$REPO_DIR/installer/go-sing.iss" "$REPO_DIR/installer/installed.txt" "$REPO_DIR/installer/licenses" "$stage/installer/"
+app_version="$(sed -n 's/^const Number = "\(.*\)"$/\1/p' "$REPO_DIR/internal/appversion/appversion.go")"
+[ -n "$app_version" ] || die "internal/appversion/appversion.go does not tell go-sing's version"
 
 # --- the VM -----------------------------------------------------------------------------
 if [ -n "${GOSING_VM_REUSE:-}" ] && vm_running; then
@@ -130,7 +149,7 @@ agent_pid=$!
 scale="${GOSING_E2E_SCALE:-1}"
 [ "$QEMU_ACCEL" = tcg ] && [ -z "${GOSING_E2E_SCALE:-}" ] && scale=10
 
-cp "$VM_LIB_DIR/start-tests.ps1" "$VM_LIB_DIR/follow-tests.ps1" "$stage/"
+cp "$VM_LIB_DIR/start-tests.ps1" "$VM_LIB_DIR/follow-tests.ps1" "$VM_LIB_DIR/build-installers.ps1" "$stage/"
 # Not in the stage, which is copied into the VM.
 follow_log="$stage.follow.log"
 : > "$stage/done.txt"
@@ -156,8 +175,10 @@ quiet_limit="$(awk -v scale="$scale" 'BEGIN { printf "%d", (10 + 5) * 60 * scale
 run_part() {
     {
         # In this mode a subtest's result is in the log when the subtest ends, so a run that is cut short keeps it.
+        # The password is the one that autounattend.xml gives the machine's user, which some tests type in.
         printf '%s ' -test.v=test2json -test.timeout=180m \
-            '-e2e.log=C:\e2e\results\test.log' "-e2e.host=http://10.0.2.2:$agent_port" "-e2e.scale=$scale"
+            '-e2e.log=C:\e2e\results\test.log' "-e2e.host=http://10.0.2.2:$agent_port" "-e2e.scale=$scale" \
+            "-e2e.password=$VM_PASSWORD"
         if [ -s "$stage/done.txt" ]; then
             printf '%s ' '-e2e.done=C:\e2e\bin\done.txt'
         fi
@@ -168,10 +189,15 @@ run_part() {
     log "copying the programs into the VM"
     vm_ssh 'Stop-ScheduledTask -TaskName gosing-e2e -ErrorAction SilentlyContinue
             Get-Process e2e.test, go-sing, sing-box, fakebox -ErrorAction SilentlyContinue | Stop-Process -Force
+            # A wizard of the installer that a run left open holds the file that is to be built anew.
+            Get-Process go-sing-*-setup*, unins000, _iu* -ErrorAction SilentlyContinue | Stop-Process -Force
             Start-Sleep -Seconds 1
             Remove-Item C:\e2e\bin, C:\e2e\work, C:\e2e\results -Recurse -Force -ErrorAction SilentlyContinue
             New-Item -ItemType Directory -Force C:\e2e\bin, C:\e2e\work, C:\e2e\results | Out-Null'
     vm_scp_to "$stage"/* 'C:/e2e/bin/'
+
+    log "building go-sing's installers in the VM"
+    vm_ssh "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\e2e\\bin\\build-installers.ps1 -Version $app_version"
 
     log "running the tests (log: $results/test.log)"
     vm_ssh 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\e2e\bin\start-tests.ps1'

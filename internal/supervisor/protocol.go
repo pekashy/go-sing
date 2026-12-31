@@ -3,6 +3,8 @@
 package supervisor
 
 import (
+	"encoding/base64"
+	"errors"
 	"strings"
 	"unicode/utf8"
 )
@@ -12,7 +14,7 @@ const Command = "supervise"
 // The two copies talk over a loopback TCP connection, one message a line: a word, a space, the rest.
 const (
 	MsgHello   = "hello"   // supervisor to go-sing: the token it was started with
-	MsgWelcome = "welcome" // go-sing to supervisor: start sing-box
+	MsgWelcome = "welcome" // go-sing to supervisor: start sing-box; an installed go-sing adds its Handover
 	MsgStarted = "started" // sing-box's process id
 	MsgLog     = "log"     // one line of sing-box's output
 	MsgExited  = "exited"  // sing-box's exit code
@@ -28,6 +30,38 @@ const (
 type Event struct {
 	Kind string
 	Text string
+}
+
+// Handover is what an installed go-sing gives to the process that runs sing-box. That process has administrator
+// rights, and reads nothing from a folder that a program without them can write to: the config comes over the
+// connection, and goes into a folder of the administrators.
+type Handover struct {
+	// User is the user of go-sing's window, as Windows names users. Sing-box's log is theirs to read.
+	User string
+	// Config is the config that sing-box runs with.
+	Config []byte
+}
+
+// maxWelcome bounds the line that carries a Handover: the largest config that go-sing fetches, as base64.
+const maxWelcome = 24 << 20
+
+func (h *Handover) encode() string {
+	if h == nil {
+		return ""
+	}
+	return h.User + " " + base64.StdEncoding.EncodeToString(h.Config)
+}
+
+func decodeHandover(payload string) (*Handover, error) {
+	user, encoded, found := strings.Cut(payload, " ")
+	if !found || user == "" || encoded == "" {
+		return nil, errors.New("go-sing's window sent no config for sing-box")
+	}
+	config, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, errors.New("the config that go-sing's window sent cannot be read: " + err.Error())
+	}
+	return &Handover{User: user, Config: config}, nil
 }
 
 func Encode(kind, payload string) string {

@@ -165,7 +165,7 @@ func TestSettingsThatGoBadWhileGoSingRunsAreSavedAgain(t *testing.T) {
 	if damage := nextReport(t, reports); !strings.Contains(damage, "saved the settings that it had read before") || !strings.Contains(damage, appConfigFile+damagedSuffix) {
 		t.Errorf("the window is told %q", damage)
 	}
-	if settings, err := NewFetcherIn(dir).LoadAppConfig(); err != nil || *settings != (AppConfig{"https://example.com/sub", "1.2.4"}) {
+	if settings, err := NewFetcherIn(dir).LoadAppConfig(); err != nil || *settings != (AppConfig{SubscriptionURL: "https://example.com/sub", CurrentSingBoxVersion: "1.2.4"}) {
 		t.Errorf("a later run reads %+v, %v; want the subscription and the new version", settings, err)
 	}
 

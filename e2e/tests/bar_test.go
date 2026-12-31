@@ -154,7 +154,7 @@ func (b *screenBar) update(processes []Process) {
 		if b.find(process.PID) == nil {
 			// Only a handle that was opened while the process ran gives its exit code later.
 			handle, _ := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, process.PID)
-			process.Path, process.Elevated = processDetails(process.PID)
+			process.Path, process.Elevated, process.User = processDetails(process.PID)
 			// This program has no administrator rights, and Windows lets such a program look into a process only if that has none either.
 			if probe, err := windows.OpenProcess(windows.PROCESS_QUERY_INFORMATION, false, process.PID); err == nil {
 				windows.CloseHandle(probe)

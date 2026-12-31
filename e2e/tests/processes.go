@@ -22,6 +22,8 @@ type Process struct {
 	Name     string `json:"name"`
 	Path     string `json:"path,omitempty"`
 	Elevated bool   `json:"elevated"`
+	// User is who runs it, as Windows names users, if the one who asks may see that.
+	User string `json:"user,omitempty"`
 }
 
 type SpawnRequest struct {
@@ -43,7 +45,7 @@ type WaitResult struct {
 func listProcesses() ([]Process, error) {
 	processes, err := processEntries()
 	for index := range processes {
-		processes[index].Path, processes[index].Elevated = processDetails(processes[index].PID)
+		processes[index].Path, processes[index].Elevated, processes[index].User = processDetails(processes[index].PID)
 	}
 	return processes, err
 }
@@ -72,10 +74,10 @@ func processEntries() ([]Process, error) {
 	return processes, nil
 }
 
-func processDetails(pid uint32) (path string, elevated bool) {
+func processDetails(pid uint32) (path string, elevated bool, user string) {
 	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
-		return "", false
+		return "", false, ""
 	}
 	defer windows.CloseHandle(handle)
 
@@ -88,9 +90,35 @@ func processDetails(pid uint32) (path string, elevated bool) {
 	var token windows.Token
 	if windows.OpenProcessToken(handle, windows.TOKEN_QUERY, &token) == nil {
 		elevated = token.IsElevated()
+		if owner, err := token.GetTokenUser(); err == nil {
+			user = owner.User.Sid.String()
+		}
 		token.Close()
 	}
-	return path, elevated
+	return path, elevated, user
+}
+
+// enableDebugPrivilege lets an administrator's process open the processes of every user, which Windows otherwise
+// keeps closed to it.
+func enableDebugPrivilege() error {
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
+		return err
+	}
+	defer token.Close()
+	name, err := windows.UTF16PtrFromString("SeDebugPrivilege")
+	if err != nil {
+		return err
+	}
+	var privilege windows.LUID
+	if err := windows.LookupPrivilegeValue(nil, name, &privilege); err != nil {
+		return err
+	}
+	wanted := windows.Tokenprivileges{
+		PrivilegeCount: 1,
+		Privileges:     [1]windows.LUIDAndAttributes{{Luid: privilege, Attributes: windows.SE_PRIVILEGE_ENABLED}},
+	}
+	return windows.AdjustTokenPrivileges(token, false, &wanted, 0, nil, nil)
 }
 
 func killProcess(pid uint32) error {
@@ -194,6 +222,38 @@ func (table *processTable) spawn(request SpawnRequest) (uint32, error) {
 		close(entry.done)
 	}()
 	return pid, nil
+}
+
+// adopt lets wait follow a process that another program started, as one that go-sing's installer started.
+func (table *processTable) adopt(pid uint32) error {
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return fmt.Errorf("open process %d: %w", pid, err)
+	}
+	entry := &spawned{done: make(chan struct{})}
+	table.mutex.Lock()
+	if table.processes == nil {
+		table.processes = map[uint32]*spawned{}
+	}
+	if _, known := table.processes[pid]; known {
+		table.mutex.Unlock()
+		windows.CloseHandle(handle)
+		return nil
+	}
+	table.processes[pid] = entry
+	table.mutex.Unlock()
+
+	go func() {
+		defer windows.CloseHandle(handle)
+		windows.WaitForSingleObject(handle, windows.INFINITE)
+		var code uint32
+		if windows.GetExitCodeProcess(handle, &code) != nil {
+			code = ^uint32(0)
+		}
+		entry.code = int(int32(code))
+		close(entry.done)
+	}()
+	return nil
 }
 
 func (table *processTable) wait(pid uint32, timeout time.Duration) (WaitResult, error) {

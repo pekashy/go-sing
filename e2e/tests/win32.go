@@ -24,6 +24,9 @@ var (
 	procGetMessageW         = user32.NewProc("GetMessageW")
 	procDispatchMessageW    = user32.NewProc("DispatchMessageW")
 	procGetSystemMetrics    = user32.NewProc("GetSystemMetrics")
+	procIsWindowEnabled     = user32.NewProc("IsWindowEnabled")
+	procGetParent           = user32.NewProc("GetParent")
+	procGetDlgCtrlID        = user32.NewProc("GetDlgCtrlID")
 
 	kernel32           = windows.NewLazySystemDLL("kernel32.dll")
 	procVirtualAllocEx = kernel32.NewProc("VirtualAllocEx")
@@ -40,12 +43,16 @@ var (
 )
 
 const (
-	wmNull       = 0x0000
-	wmClose      = 0x0010
-	wmSetFont    = 0x0030
-	wmSysCommand = 0x0112
-	wmApp        = 0x8000
-	scMinimize   = 0xF020
+	wmNull          = 0x0000
+	wmClose         = 0x0010
+	wmGetText       = 0x000D
+	wmGetTextLength = 0x000E
+	wmSetFont       = 0x0030
+	wmCommand       = 0x0111
+	wmSysCommand    = 0x0112
+	wmApp           = 0x8000
+	scMinimize      = 0xF020
+	bnClicked       = 0
 
 	smtoNormal      = 0x0000
 	smtoAbortIfHung = 0x0002

@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"fmt"
 	"go-sing/config"
+	"go-sing/internal/setup"
 	"go-sing/internal/singleinstance"
 	"go-sing/internal/supervisor"
 	"go-sing/ui"
@@ -22,8 +23,14 @@ const olderRuns = "An older go-sing is still running, and the two cannot run at 
 	"Then start go-sing again."
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == supervisor.Command {
-		os.Exit(supervisor.Main(os.Args[2:]))
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case supervisor.Command:
+			os.Exit(supervisor.Main(os.Args[2:]))
+		case setup.Command:
+			// go-sing's installer and uninstaller run these.
+			os.Exit(setup.Main(os.Args[2:]))
+		}
 	}
 
 	if program, running := singleinstance.OlderRunning(); running {

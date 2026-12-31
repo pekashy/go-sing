@@ -27,15 +27,16 @@ type Session struct {
 }
 
 // Launch returns once the supervisor has reported in, which for a go-sing without administrator rights is when the user has answered Windows' prompt.
-func Launch(ctx context.Context) (*Session, error) {
+// The handover is nil from a go-sing that was not installed, whose supervisor finds the config beside the program.
+func Launch(ctx context.Context, handover *Handover) (*Session, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	return launch(ctx, exe)
+	return launch(ctx, exe, handover)
 }
 
-func launch(ctx context.Context, exe string) (*Session, error) {
+func launch(ctx context.Context, exe string, handover *Handover) (*Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -94,7 +95,7 @@ func launch(ctx context.Context, exe string) (*Session, error) {
 		if result.err != nil {
 			return nil, result.err
 		}
-		if err := welcome(result.conn); err != nil {
+		if err := welcome(result.conn, handover); err != nil {
 			result.conn.Close()
 			return nil, err
 		}

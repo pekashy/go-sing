@@ -1,7 +1,7 @@
 ## 🎨 Delivery config
 
-`delivery_config.json` names the sing-box that go-sing downloads. It is built into go-sing (see `delivery.go`), so a
-release needs no web server for it:
+`delivery_config.json` names the sing-box that go-sing's installer brings, and that a go-sing without an installer
+downloads. It is built into go-sing (see `delivery.go`), so a release needs no web server for it:
 
 ```json
 {
@@ -15,23 +15,29 @@ release needs no web server for it:
 ```
 
 - `sing_box_zip_url`: the archive of sing-box for Windows on x64.
-- `sing_box_zip_sha256`: the SHA-256 of that archive. go-sing unpacks no archive that differs from it, since the
-  sing-box in it runs with administrator rights, and downloads it again only an hour later or when the delivery
-  config changes. GitHub lists it beside each file of a release, and `sha256sum` gives it for a file that you have
-  downloaded.
+- `sing_box_zip_sha256`: the SHA-256 of that archive. Nothing is taken from an archive that differs from it, since
+  the sing-box in it runs with administrator rights: `installer/stage.py` stops, and a go-sing without an installer
+  unpacks no such archive, and downloads it again only an hour later or when the delivery config changes. GitHub
+  lists the SHA-256 beside each file of a release, and `sha256sum` gives it for a file that you have downloaded.
 - `in_archive_exec_path`: where `sing-box.exe` is in the archive.
-- `sing_box_version`: what go-sing records once that sing-box is installed; a delivery config with another version
-  makes go-sing download the archive again.
-- `sing_box_license_file`: sing-box's licence, which go-sing keeps beside it. A licence that cannot be downloaded
-  is logged as a warning and does not stop the installation.
+- `sing_box_version`: what the installer's notice says, and what a go-sing without an installer records once that
+  sing-box is installed; a delivery config with another version makes such a go-sing download the archive again.
+- `sing_box_license_file`: sing-box's licence, which a go-sing without an installer keeps beside sing-box. A licence
+  that cannot be downloaded is logged as a warning and does not stop the installation. The installer takes the
+  licence from the archive.
 - `default_subscription_url`: a subscription that go-sing sets up for a user who has none yet. It must be an
   `https://` address, and it gets administrator rights on your users' PCs (see "Security" in the main README).
 
 ### A build of your own
 
-To hand go-sing to friends with settings of your own, change `delivery_config.json` and build go-sing as the main
-README says. `go test ./config/` checks that the file names everything that go-sing needs, and
+To hand go-sing to friends with settings of your own, change `delivery_config.json` and build go-sing and its
+installer as the main README says. `go test ./config/` checks that the file names everything that go-sing needs, and
 `GO_SING_NETWORK_TESTS=1 go test -run BuiltIn ./config/` downloads the archive and compares its SHA-256.
+
+sing-box is under the GPL, which asks whoever passes it on to say where its source is. `installer/stage.py` writes
+that into the installer's notice and, with `--notes`, into a text for the notes of a release. For an archive from
+sing-box's releases on GitHub it names the tag that the archive was built from; for any other archive, give the
+place of the source with `--source`.
 
 To change the settings later without a new build, host the file at an `https://` address and give that address to
 the build:
@@ -41,9 +47,12 @@ GOFLAGS="-trimpath -ldflags=-s -ldflags=-w -ldflags=-X=go-sing/config.DeliveryCo
   fyne package -os windows -icon Icon.png -name go-sing
 ```
 
-Such a build fetches the file when it starts and every hour, and installs the sing-box that it names once the VPN is
-stopped. Whoever can change the file chooses the program that go-sing runs with administrator rights on your users'
-PCs: its checksum guards against an archive that is damaged or changed on the way, not against a changed file.
+Such a build fetches the file when it starts and every hour. An installed go-sing takes only
+`default_subscription_url` from it: its sing-box is the one that the installer brought, and a newer one comes with a
+newer installer. A go-sing without an installer also installs the sing-box that the file names, once the VPN is
+stopped. For such a go-sing, whoever can change the file chooses the program that runs with administrator rights on
+your users' PCs: its checksum guards against an archive that is damaged or changed on the way, not against a changed
+file.
 
 The environment variable `GO_SING_DELIVERY_URL` names another delivery config at run time; the end-to-end tests use
 it.

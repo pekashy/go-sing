@@ -1,0 +1,4 @@
+# The installer puts these on Windows PCs as they are, where Notepad of older Windows versions shows a text without
+# Windows' line ends as one line. installer/stage.py does the same for the texts that it writes.
+installer/installed.txt text eol=crlf
+installer/licenses/*.txt text eol=crlf

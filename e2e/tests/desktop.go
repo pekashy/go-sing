@@ -18,6 +18,8 @@ type Window struct {
 	Title     string  `json:"title"`
 	Visible   bool    `json:"visible"`
 	Minimised bool    `json:"minimised"`
+	// Enabled is only told for the controls in a window, see childWindows.
+	Enabled bool `json:"enabled"`
 }
 
 type Point struct {
@@ -29,6 +31,10 @@ var (
 	enumMutex    sync.Mutex
 	enumCallback uintptr
 	enumResult   []Window
+
+	childMutex    sync.Mutex
+	childCallback uintptr
+	childResult   []windows.HWND
 )
 
 func listWindows() []Window {
@@ -62,6 +68,60 @@ func describeWindow(hwnd windows.HWND) Window {
 	n, _, _ := procGetWindowTextW.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
 	window.Title = windows.UTF16ToString(title[:n])
 	return window
+}
+
+// childWindows lists the controls in a window, and those in them, with their text as the control itself tells it:
+// Windows keeps the text of a control in another process from GetWindowText.
+func childWindows(parent uintptr) []Window {
+	childMutex.Lock()
+	if childCallback == 0 {
+		childCallback = windows.NewCallback(func(hwnd windows.HWND, _ uintptr) uintptr {
+			childResult = append(childResult, hwnd)
+			return 1
+		})
+	}
+	childResult = nil
+	windows.EnumChildWindows(windows.HWND(parent), childCallback, nil)
+	handles := childResult
+	childMutex.Unlock()
+
+	var found []Window
+	for _, hwnd := range handles {
+		window := describeWindow(hwnd)
+		window.Title = controlText(uintptr(hwnd))
+		enabled, _, _ := procIsWindowEnabled.Call(uintptr(hwnd))
+		window.Enabled = enabled != 0
+		found = append(found, window)
+	}
+	return found
+}
+
+func controlText(handle uintptr) string {
+	var length uintptr
+	if ret, _, _ := procSendMessageTimeoutW.Call(handle, wmGetTextLength, 0, 0, smtoAbortIfHung, 3000, uintptr(unsafe.Pointer(&length))); ret == 0 || length == 0 {
+		return ""
+	}
+	length = min(length, 1<<20)
+	text := make([]uint16, length+1)
+	var copied uintptr
+	if ret, _, _ := procSendMessageTimeoutW.Call(handle, wmGetText, length+1, uintptr(unsafe.Pointer(&text[0])), smtoAbortIfHung, 3000, uintptr(unsafe.Pointer(&copied))); ret == 0 {
+		return ""
+	}
+	return windows.UTF16ToString(text[:min(copied, length)])
+}
+
+// pressButton tells the button's window that the button was clicked, as the button itself does when it is clicked
+// with the mouse. That needs neither the mouse nor the window in front, which a window that just appeared may not be.
+func pressButton(handle uintptr) error {
+	parent, _, err := procGetParent.Call(handle)
+	if parent == 0 {
+		return fmt.Errorf("GetParent: %w", err)
+	}
+	id, _, _ := procGetDlgCtrlID.Call(handle)
+	if ret, _, err := procPostMessageW.Call(parent, wmCommand, id&0xFFFF|bnClicked<<16, handle); ret == 0 {
+		return fmt.Errorf("PostMessage(WM_COMMAND): %w", err)
+	}
+	return nil
 }
 
 func closeWindow(handle uintptr) error {

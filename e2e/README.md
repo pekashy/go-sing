@@ -109,8 +109,10 @@ What the two scripts set up:
 1. `run.sh` cross-compiles `go-sing.exe`, the stand-in sing-box (`fakebox`) and
    the test program, and downloads what else the VM needs: the real sing-box;
    Mesa's software OpenGL, because the VM has no graphics card for go-sing's
-   window; and go-sing 1.1 as released, for the upgrade tests.
-2. It copies them to `C:\e2e\bin` and starts the test program as a scheduled task
+   window; go-sing 1.1 and 1.2 as released, for the upgrade tests; and Inno
+   Setup, with what `installer/stage.py` puts together for go-sing's installer.
+2. It copies them to `C:\e2e\bin`, builds go-sing's installers there (see "The
+   installer" below), and starts the test program as a scheduled task
    of the logged-on user. A program started over SSH runs in a session without a
    desktop, where go-sing's window cannot exist. Over one SSH connection
    `vm/follow-tests.ps1` then prints the program's log as it grows, and at the end
@@ -179,6 +181,81 @@ the endpoint stands for something a user can do.
   start the VPN with `tunnelScenario.start`, which presses Start up to twice
   more when sing-box ended with that message and go-sing reported it, and notes
   each such try.
+
+### The installer
+
+Inno Setup runs on Windows only, so `vm/build-installers.ps1` builds go-sing's
+installer in the VM, from `installer/go-sing.iss` and the `go-sing.exe` under
+test. A machine without Inno Setup gets the one that `installer/inno-setup.env`
+names first, in `C:\e2e\inno`. Three installers come out:
+
+- `setup-real` is built as a release is: with the sing-box that
+  `delivery/delivery_config.json` names, and compressed.
+- `setup` has `fakebox` in the place of `sing-box.exe` and is not compressed,
+  which saves most tests the time.
+- `setup-older` passes for an earlier release, for the tests of an upgrade: it
+  says that it installs version 0.9.0, and its `sing-box.exe` is `fakebox` with
+  some bytes after it. Its `go-sing.exe` is the one under test, as there is no
+  earlier go-sing that came with an installer.
+
+`installer_test.go` runs them, and the uninstaller, without their windows and
+through the agent, as a user who has answered Windows' prompt does. go-sing in
+Program Files is then started without administrator rights, as the Start menu
+starts it. The tests install over a go-sing that runs from a folder of its own
+(the one under test, and go-sing 1.2 as released, which is driven like the one
+under test), over go-sing 1.1 with its VPN up, over the VPN that go-sing 1.1
+left running when it was quit, and over an installed go-sing of the earlier
+version with its VPN up. They leave a go-sing that does not run
+where it is, and have it running while the installed one is uninstalled. They
+try, as a program without administrator rights, to change what the installed
+go-sing runs and writes with those rights, and they ask the installer for a
+folder outside Program Files, which it has to refuse.
+
+`installer_trouble_test.go` puts something in the way and checks that the
+installer or the uninstaller says why it gives up, changes nothing that it
+cannot finish, and does its work once the way is free:
+
+- A go-sing that cannot be ended. The test becomes the debugger of go-sing's
+  process and answers nothing that Windows reports about it; Windows waits for
+  that answer before it lets the process end, whoever ends it. A program that
+  hangs in a driver behaves like that.
+- A file that another program has open: `sing-box.exe` in Program Files during
+  an upgrade, a file in a folder that a user made in ProgramData under go-sing's
+  name, and a file of the go-sing that the installed one is to remove. The test
+  opens the file as a program does that reads it and lets nobody else write to
+  it or remove it meanwhile.
+- No `go-sing.exe` in Program Files when go-sing is uninstalled.
+- No administrator rights for whoever runs `go-sing.exe setup ...`.
+
+The machine has one Program Files for all tests, so each of these tests takes
+go-sing off the machine when it ends, and before it starts if an earlier one
+was cut short. The uninstaller leaves what it did not install: the two Mesa
+libraries that the tests copy beside `go-sing.exe`, and `fakebox`'s records.
+
+`installer_users_test.go` goes through the installer and the uninstaller in
+their windows. Both run with administrator rights, so the agent reads what
+their pages say and presses their buttons, in Inno Setup's English. One test
+takes what the wizard offers, has its last page start go-sing, which must run
+without administrator rights as the user who started the installer, and
+removes go-sing as Windows' list of installed apps does. Another puts a
+go-sing that cannot be ended in the way of both, which they must name in their
+window.
+
+Two tests make a second user of the machine, without administrator rights, for
+as long as the test runs. A copy of the test program runs as that user
+(`CreateProcessWithLogonW`), and starts that user's programs on the same
+screen. The installer must stop that user's go-sing and leave its subscription
+to them. That user can also install go-sing, start the VPN and uninstall
+go-sing when an administrator types a password into Windows' prompt. The tests
+type the password of the machine's user, which `run.sh` passes as
+`-e2e.password`, with key presses from the host, as `uac_test.go` answers the
+elevation prompt. Windows lets one go-sing run in a session at a time, and both
+users' programs run in the machine's one session, so their go-sings take
+turns; on a PC, each user has a session of their own.
+
+The tests that run the installer without its windows have no "Retry" to press:
+where Setup would ask its user what to do about a file that it cannot replace,
+it gives up.
 
 ### go-sing 1.1
 

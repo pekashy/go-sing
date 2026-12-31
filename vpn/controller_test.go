@@ -110,6 +110,8 @@ type rig struct {
 	log        *recorder
 	session    *fakeSession
 	launches   atomic.Int32
+	// handedOver is what the controller gave the supervisor at the last launch.
+	handedOver atomic.Pointer[supervisor.Handover]
 	// arrive lets the supervisor report in; closed from the start unless a test holds it back.
 	arrive    chan struct{}
 	launchErr error
@@ -121,10 +123,21 @@ type rig struct {
 // supervisor is the test.
 func newRig(t *testing.T) *rig {
 	t.Helper()
+	// Not go-sing's own folder name: the supervisor's tests, which can run at the same time, end every sing-box in a folder of that name.
+	return newRigWith(t, config.NewFetcherIn(filepath.Join(t.TempDir(), "data")))
+}
+
+func newRigWith(t *testing.T, fetcher *config.Fetcher) *rig {
+	t.Helper()
+	// The tests of other packages, which can run at the same time, run sing-boxes from folders named go-sing-data,
+	// as an earlier go-sing leaves them: the look for those would report them in this test's log. The tests of that
+	// report give it sing-boxes of their own.
+	usual := goSingSingBoxes
+	goSingSingBoxes = func(string) []supervisor.Running { return nil }
+	t.Cleanup(func() { goSingSingBoxes = usual })
 	r := &rig{t: t, log: &recorder{}, session: newFakeSession(), arrive: make(chan struct{})}
 	close(r.arrive)
-	// Not go-sing's own folder name: the supervisor's tests, which can run at the same time, end every sing-box in a folder of that name.
-	r.controller = NewController(r.log, config.NewFetcherIn(filepath.Join(t.TempDir(), "data")))
+	r.controller = NewController(r.log, fetcher)
 	t.Cleanup(func() {
 		// Nothing of this test may still be at work when its folder is removed.
 		r.controller.cancel()
@@ -138,8 +151,9 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	r.controller.singBox = Installed
-	r.controller.launch = func(ctx context.Context) (session, error) {
+	r.controller.launch = func(ctx context.Context, handover *supervisor.Handover) (session, error) {
 		r.launches.Add(1)
+		r.handedOver.Store(handover)
 		gaveUp := ctx.Done()
 		if r.lateArrival {
 			gaveUp = nil

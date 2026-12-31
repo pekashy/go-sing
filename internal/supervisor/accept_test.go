@@ -127,14 +127,17 @@ func TestFirstLineWithoutAnEndIsCutOff(t *testing.T) {
 }
 
 func TestSupervisorWaitsForItsWelcome(t *testing.T) {
+	handover := &Handover{User: "S-1-5-21-1-2-3-1001", Config: []byte(strings.Repeat(`{"log": {}} `, 1<<16))}
 	answers := map[string]struct {
 		answer   func(conn net.Conn)
 		welcomed bool
+		sent     string
 	}{
-		"welcome":           {func(conn net.Conn) { welcome(conn) }, true},
-		"another message":   {func(conn net.Conn) { conn.Write([]byte(Encode(MsgStop, ""))) }, false},
-		"a closed line":     {func(conn net.Conn) { conn.Close() }, false},
-		"nothing, for long": {func(conn net.Conn) {}, false},
+		"welcome":                 {func(conn net.Conn) { welcome(conn, nil) }, true, ""},
+		"welcome with a handover": {func(conn net.Conn) { go welcome(conn, handover) }, true, handover.encode()},
+		"another message":         {func(conn net.Conn) { conn.Write([]byte(Encode(MsgStop, ""))) }, false, ""},
+		"a closed line":           {func(conn net.Conn) { conn.Close() }, false, ""},
+		"nothing, for long":       {func(conn net.Conn) {}, false, ""},
 	}
 	for name, c := range answers {
 		t.Run(name, func(t *testing.T) {
@@ -148,9 +151,61 @@ func TestSupervisorWaitsForItsWelcome(t *testing.T) {
 			defer got.conn.Close()
 
 			c.answer(got.conn)
-			if welcomed := awaitWelcome(supervisor, bufio.NewReader(supervisor), 300*time.Millisecond); welcomed != c.welcomed {
+			sent, welcomed := awaitWelcome(supervisor, bufio.NewReader(supervisor), 300*time.Millisecond)
+			if welcomed != c.welcomed {
 				t.Errorf("the supervisor counts as welcomed: %v, want %v", welcomed, c.welcomed)
 			}
+			if welcomed && sent != c.sent {
+				t.Errorf("the welcome brought %d bytes, want the %d that were sent", len(sent), len(c.sent))
+			}
 		})
+	}
+}
+
+func TestWelcomeWithoutAnEndIsCutOff(t *testing.T) {
+	dial, result := listen(t, "the-token", usualTimeouts)
+	supervisor := dial()
+	supervisor.Write([]byte(Encode(MsgHello, "the-token")))
+	got := <-result
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	defer got.conn.Close()
+	go func() {
+		chunk := []byte(MsgWelcome + " " + strings.Repeat("x", 1<<20))
+		for sent := 0; sent < 2*maxWelcome; sent += len(chunk) {
+			if _, err := got.conn.Write(chunk); err != nil {
+				return
+			}
+			chunk = chunk[len(MsgWelcome)+1:]
+		}
+	}()
+	began := time.Now()
+	if _, welcomed := awaitWelcome(supervisor, bufio.NewReader(supervisor), 30*time.Second); welcomed {
+		t.Errorf("a welcome without an end counts as one")
+	}
+	if waited := time.Since(began); waited > 20*time.Second {
+		t.Errorf("the supervisor listened for %v to a line that was too long", waited)
+	}
+}
+
+func TestHandoverArrivesAsItWasSent(t *testing.T) {
+	config := []byte("{\n  \"log\": {\"level\": \"info\"},\r\n  \"note\": \"Привет \\u0000 \x00\"\n}\n")
+	sent := &Handover{User: "S-1-5-21-1-2-3-1001", Config: config}
+	kind, payload := Decode(Encode(MsgWelcome, sent.encode()))
+	got, err := decodeHandover(payload)
+	if err != nil || kind != MsgWelcome {
+		t.Fatalf("%q: %v", kind, err)
+	}
+	if got.User != sent.User || string(got.Config) != string(config) {
+		t.Errorf("the handover arrived as %q with the config %q", got.User, got.Config)
+	}
+	if empty := (*Handover)(nil).encode(); empty != "" {
+		t.Errorf("a go-sing that was not installed sends %q", empty)
+	}
+	for _, payload := range []string{"", "S-1-5-21-1-2-3-1001", "S-1-5-21-1-2-3-1001 ", " e30=", "S-1-5-21-1-2-3-1001 not base64!"} {
+		if got, err := decodeHandover(payload); err == nil {
+			t.Errorf("%q counts as a handover: %+v", payload, got)
+		}
 	}
 }

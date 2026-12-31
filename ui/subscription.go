@@ -40,6 +40,10 @@ func (a *App) handleUpdateConfig() {
 func (a *App) loadAppConfig() {
 	// What go-sing finds wrong with its settings file, now or later, goes to the log.
 	a.configFetcher.OnSettingsDamage(func(damage string) { a.Log("Warning: " + damage) })
+	// An installed go-sing begins with the subscription of the go-sing that its installer stopped.
+	for _, line := range a.configFetcher.TakeOverOlder() {
+		a.Log(line)
+	}
 	appConfig, err := a.configFetcher.LoadAppConfig()
 	if err != nil {
 		a.Log("Warning: Could not read the saved settings: " + err.Error())

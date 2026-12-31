@@ -97,25 +97,27 @@ func (s *scenario) launchAnother() *App {
 
 func (s *scenario) launchAs(elevated bool) *App {
 	s.t.Helper()
+	if elevated {
+		return s.launchWith(admin)
+	}
+	return s.launchWith(user)
+}
+
+// launchWith starts go-sing through spawner: the tests' user, the agent, or the agent of another user.
+func (s *scenario) launchWith(spawner Sys) *App {
+	s.t.Helper()
 	port := freePort(s.t)
 	app := &App{
 		s:          s,
 		control:    fmt.Sprintf("http://127.0.0.1:%d", port),
-		spawner:    user,
+		spawner:    spawner,
 		stderrPath: filepath.Join(s.home, fmt.Sprintf("go-sing-%d.stderr.log", port)),
 		client:     &http.Client{Timeout: scaled(5 * time.Second)},
 	}
-	if elevated {
-		app.spawner = admin
-	}
 	pid, err := app.spawner.Spawn(SpawnRequest{
-		Exe: filepath.Join(s.dir, goSingExe),
-		Dir: s.dir,
-		Env: map[string]string{
-			"GO_SING_DELIVERY_URL": s.deliveryURL,
-			"GO_SING_AUTOMATION":   fmt.Sprintf("127.0.0.1:%d", port),
-			"GALLIUM_DRIVER":       "llvmpipe",
-		},
+		Exe:    filepath.Join(s.dir, goSingExe),
+		Dir:    s.dir,
+		Env:    s.automation(port),
 		Stderr: app.stderrPath,
 	})
 	if err != nil {

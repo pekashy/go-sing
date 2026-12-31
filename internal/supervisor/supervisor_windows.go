@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"go-sing/config"
+	"go-sing/internal/layout"
 	"net"
 	"os"
 	"os/signal"
@@ -37,10 +38,14 @@ func Main(args []string) int {
 	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
 
 	app := &link{conn: conn, reader: bufio.NewReader(conn), writer: bufio.NewWriter(conn)}
-	if app.send(MsgHello, args[1]) != nil || !awaitWelcome(conn, app.reader, usualTimeouts.welcome) {
+	if app.send(MsgHello, args[1]) != nil {
 		return 2
 	}
-	return supervise(app)
+	sent, welcomed := awaitWelcome(conn, app.reader, usualTimeouts.welcome)
+	if !welcomed {
+		return 2
+	}
+	return supervise(app, sent)
 }
 
 // dialApp refuses every address but this machine's own: the process has
@@ -61,6 +66,8 @@ type link struct {
 	reader *bufio.Reader
 	mu     sync.Mutex
 	writer *bufio.Writer
+	// logName is how sing-box's log file is named to the user.
+	logName string
 }
 
 func (l *link) send(kind, payload string) error {
@@ -78,8 +85,7 @@ func (l *link) forward(lines *outbox) {
 		}
 		l.mu.Lock()
 		if skipped > 0 {
-			l.writer.WriteString(Encode(MsgLog, fmt.Sprintf(
-				"[%d lines are left out here; the file %s\\%s has them all]", skipped, config.SingBoxLogDir, config.SingBoxLogFile)))
+			l.writer.WriteString(Encode(MsgLog, fmt.Sprintf("[%d lines are left out here; the file %s has them all]", skipped, l.logName)))
 		}
 		for _, line := range batch {
 			l.writer.WriteString(Encode(MsgLog, line))
@@ -107,25 +113,100 @@ func (l *link) stopRequested() <-chan struct{} {
 	return stop
 }
 
-func supervise(app *link) int {
-	exe, err := os.Executable()
+// premises are the files and folders of one run of sing-box.
+type premises struct {
+	singBox string
+	config  string
+	// workDir is where sing-box keeps what it writes by a name without a folder.
+	workDir string
+	logFile string
+	// logName is how the log file is named to the user.
+	logName string
+	// reader is the user who may read the log besides the administrators; it is empty where the log lies in a
+	// folder of the user's own.
+	reader string
+}
+
+// ensureAdminDir is a variable so that the tests can keep out of the folder of a go-sing that is in use.
+var ensureAdminDir = layout.EnsureAdminDir
+
+// findPremises decides by the place of this program, and not by what go-sing's window says: whoever is on the
+// other end cannot make an installed go-sing run a sing-box.exe that others can replace, or write where they can.
+func findPremises(sent string) (premises, error) {
+	place, err := layout.Current()
+	if err != nil {
+		return premises{}, err
+	}
+	if !place.Installed {
+		dataDir := filepath.Join(place.AppDir, config.GoSingDataDir)
+		return premises{
+			singBox: place.SingBox(),
+			config:  filepath.Join(dataDir, config.SingBoxConfigFile),
+			workDir: place.AppDir,
+			logFile: filepath.Join(dataDir, config.SingBoxLogDir, config.SingBoxLogFile),
+			logName: place.LogName(),
+		}, nil
+	}
+
+	handover, err := decodeHandover(sent)
+	if err != nil {
+		return premises{}, err
+	}
+	user, err := layout.KnownUser(handover.User)
+	if err != nil {
+		return premises{}, fmt.Errorf("go-sing's window did not say whose VPN this is: %w", err)
+	}
+	dir, err := ensureAdminDir()
+	if err != nil {
+		return premises{}, fmt.Errorf("cannot use go-sing's folder in ProgramData: %w", err)
+	}
+	// Each user has a folder, so that sing-box does not carry what it remembers from one user's VPN to another's.
+	workDir := filepath.Join(dir.Run(), user)
+	if err := os.MkdirAll(workDir, 0700); err != nil {
+		return premises{}, fmt.Errorf("cannot make sing-box's working folder: %w", err)
+	}
+	configPath := filepath.Join(workDir, config.SingBoxConfigFile)
+	if err := layout.WriteForAdministrators(configPath, handover.Config); err != nil {
+		return premises{}, fmt.Errorf("cannot write the config for sing-box: %w", err)
+	}
+	logFile := filepath.Join(dir.Logs(), config.SingBoxLogFile)
+	return premises{
+		singBox: place.SingBox(),
+		config:  configPath,
+		workDir: workDir,
+		logFile: logFile,
+		logName: logFile,
+		reader:  user,
+	}, nil
+}
+
+func supervise(app *link, sent string) int {
+	where, err := findPremises(sent)
 	if err != nil {
 		app.send(MsgError, err.Error())
 		return 1
 	}
-	appDir := filepath.Dir(exe)
-	dataDir := filepath.Join(appDir, config.GoSingDataDir)
-	singBox := filepath.Join(dataDir, config.SingBoxExeName)
+	app.logName = where.logName
+	singBox := where.singBox
 	stop := app.stopRequested()
 
 	ended := endStrays(singBox)
 
-	logs, err := openLogFileWhenFree(filepath.Join(dataDir, config.SingBoxLogDir, config.SingBoxLogFile))
+	logs, err := openLogFileWhenFree(where.logFile)
 	if err != nil {
 		app.send(MsgError, "cannot write sing-box's log file: "+err.Error())
 		return 1
 	}
 	defer logs.Close()
+	if where.reader != "" {
+		// A file that is new in the administrators' folder is theirs alone; this one tells its user about their VPN.
+		logs.onNewFile = func() error { return layout.LetRead(where.logFile, where.reader) }
+		if err := logs.onNewFile(); err != nil {
+			text := fmt.Sprintf("[Only an administrator can read %s: %v]", where.logFile, err)
+			logs.WriteLine(text)
+			app.send(MsgLog, text)
+		}
+	}
 	for _, stray := range ended {
 		text := fmt.Sprintf("[A sing-box that an earlier go-sing started was still running, and has been ended: %s (pid %d)]", stray.Path, stray.PID)
 		logs.WriteLine(text)
@@ -157,11 +238,10 @@ func supervise(app *link) int {
 		app.send(kind, payload)
 	}
 
-	configPath := filepath.Join(dataDir, config.SingBoxConfigFile)
 	pacing := restarts{began: time.Now()}
 	for {
 		startedAt := time.Now()
-		sing, err := startSingBox(singBox, configPath, appDir)
+		sing, err := startSingBox(singBox, where.config, where.workDir)
 		if err != nil {
 			finish(MsgError, err.Error())
 			return 1

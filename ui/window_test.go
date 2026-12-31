@@ -19,6 +19,9 @@ func TestStartButton(t *testing.T) {
 		{vpn.Stopped, vpn.Missing, true, "Downloading...", false},
 		{vpn.Stopped, vpn.NoDataFolder, false, "No Data Folder", false},
 		{vpn.Stopped, vpn.NoDataFolder, true, "No Data Folder", false},
+		// An installed go-sing whose sing-box.exe is gone downloads none.
+		{vpn.Stopped, vpn.Damaged, false, "Reinstall go-sing", false},
+		{vpn.Stopped, vpn.Damaged, true, "Reinstall go-sing", false},
 		{vpn.Stopped, vpn.Installed, false, "No Config", false},
 		{vpn.Stopped, vpn.Installed, true, "Start", true},
 	}
@@ -27,7 +30,7 @@ func TestStartButton(t *testing.T) {
 		state vpn.State
 		label string
 	}{{vpn.Starting, "Starting..."}, {vpn.Running, "Connected"}, {vpn.Stopping, "Stopping..."}} {
-		for _, singBox := range []vpn.Availability{vpn.Checking, vpn.Missing, vpn.Installed, vpn.NoDataFolder} {
+		for _, singBox := range []vpn.Availability{vpn.Checking, vpn.Missing, vpn.Installed, vpn.NoDataFolder, vpn.Damaged} {
 			for _, haveConfig := range []bool{false, true} {
 				cases = append(cases, struct {
 					state      vpn.State
@@ -39,7 +42,7 @@ func TestStartButton(t *testing.T) {
 			}
 		}
 	}
-	if len(cases) != 4*4*2 {
+	if len(cases) != 4*5*2 {
 		t.Fatalf("%d cases, want every combination", len(cases))
 	}
 

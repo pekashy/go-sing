@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"go-sing/config"
 	"go-sing/internal/elevation"
+	"go-sing/internal/layout"
 	"net"
 	"os"
 	"os/exec"
@@ -30,6 +31,10 @@ func TestMain(m *testing.M) {
 		// The go-sing.exe that a test starts lies in a folder of that test's, beside the others that it makes.
 		if exe, err := os.Executable(); err == nil {
 			strayRoot = filepath.Dir(filepath.Dir(exe))
+			// An installed go-sing of a test keeps out of the ProgramData of the machine that the tests run on.
+			ensureAdminDir = func() (layout.AdminDir, error) {
+				return layout.EnsureAdminDirIn(filepath.Join(filepath.Dir(exe), standInProgramData))
+			}
 		}
 		// A test would otherwise wait minutes for a sing-box that is never let up.
 		firstRestartPause, restartLimit, slowRefusal = 200*time.Millisecond, 5*time.Second, time.Second
@@ -119,7 +124,13 @@ type stage struct {
 	t       *testing.T
 	exe     string
 	dataDir string
+	// handover is what the test gives the supervisor as an installed go-sing's window would; nil for a go-sing
+	// that keeps everything beside its program.
+	handover *Handover
 }
+
+// standInProgramData is the folder beside a test's go-sing.exe that stands for ProgramData.
+const standInProgramData = "ProgramData"
 
 func newStage(t *testing.T, a act) *stage {
 	t.Helper()
@@ -173,7 +184,7 @@ func (s *stage) launch() *Session {
 	s.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), patience)
 	defer cancel()
-	session, err := launch(ctx, s.exe)
+	session, err := launch(ctx, s.exe, s.handover)
 	if err != nil {
 		s.t.Fatalf("launch: %v", err)
 	}
@@ -324,7 +335,8 @@ func TestExitOfSingBoxIsReported(t *testing.T) {
 
 func TestMissingSingBoxIsReported(t *testing.T) {
 	s := newStage(t, act{Behaviour: "obedient"})
-	if err := os.Remove(s.singBox()); err != nil {
+	// Moved away, not removed: where sing-box.exe is a link to this test, Windows removes no link to a program that runs.
+	if err := os.Rename(s.singBox(), s.singBox()+".away"); err != nil {
 		t.Fatal(err)
 	}
 	session := s.launch()
@@ -503,7 +515,7 @@ func TestLaunchGivesUpWhileWindowsStillAsks(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
 	go func() {
-		_, err := launch(ctx, "go-sing.exe")
+		_, err := launch(ctx, "go-sing.exe", nil)
 		result <- err
 	}()
 	<-asked
@@ -747,5 +759,216 @@ func TestStopDuringAPauseEndsTheSession(t *testing.T) {
 		case <-timeout:
 			t.Fatalf("the session did not end within 5s of a Stop during a pause")
 		}
+	}
+}
+
+// installedStage is a go-sing as its installer puts it in place: the marker and sing-box.exe beside the program, and
+// no data folder there.
+type installedStage struct {
+	*stage
+	appDir string
+	admin  layout.AdminDir
+	user   string
+}
+
+func newInstalledStage(t *testing.T, a act) *installedStage {
+	t.Helper()
+	if !elevation.IsElevated() {
+		t.Skip("an installed go-sing's supervisor makes a folder for administrators, which takes administrator rights")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	programData := filepath.Join(dir, standInProgramData)
+	if err := os.Mkdir(programData, 0755); err != nil {
+		t.Fatal(err)
+	}
+	program, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string][]byte{"go-sing.exe": program, config.SingBoxExeName: program, layout.Marker: nil} {
+		if err := os.WriteFile(filepath.Join(dir, name), content, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !layout.In(dir).Installed {
+		t.Fatal("the test's go-sing does not count as installed")
+	}
+	data, _ := json.Marshal(a)
+	user := layout.CurrentUser()
+	s := &installedStage{
+		stage:  &stage{t: t, exe: filepath.Join(dir, "go-sing.exe"), handover: &Handover{User: user, Config: data}},
+		appDir: dir,
+		admin:  layout.AdminDir{Root: filepath.Join(programData, "go-sing")},
+		user:   user,
+	}
+	// The notes of the stand-in sing-box go where its config is.
+	s.dataDir = filepath.Join(s.admin.Run(), user)
+	return s
+}
+
+func programOf(t *testing.T, pid int) string {
+	t.Helper()
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(process)
+	name := make([]uint16, windows.MAX_LONG_PATH)
+	size := uint32(len(name))
+	if err := windows.QueryFullProcessImageName(process, 0, &name[0], &size); err != nil {
+		t.Fatal(err)
+	}
+	return windows.UTF16ToString(name[:size])
+}
+
+func permissionsOf(t *testing.T, path string) string {
+	t.Helper()
+	descriptor, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return descriptor.String()
+}
+
+func sameFile(t *testing.T, one, other string) bool {
+	t.Helper()
+	first, err := os.Stat(one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := os.Stat(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return os.SameFile(first, second)
+}
+
+func TestInstalledGoSingRunsItsOwnSingBoxWithTheConfigThatItsWindowSent(t *testing.T) {
+	s := newInstalledStage(t, act{Behaviour: "obedient"})
+	// A folder with a sing-box.exe and a config beside the program, as of a go-sing without an installer: an installed
+	// go-sing must not run that sing-box, which a program without administrator rights could have put there.
+	bait := filepath.Join(s.appDir, config.GoSingDataDir)
+	if err := os.Mkdir(bait, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{config.SingBoxExeName: "not a program", config.SingBoxConfigFile: `{"behaviour": "failing"}`} {
+		if err := os.WriteFile(filepath.Join(bait, name), []byte(content), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	session := s.launch()
+	pid := started(t, session)
+	awaitLine(t, session, "sing-box started")
+	if program := programOf(t, pid); !sameFile(t, program, filepath.Join(s.appDir, config.SingBoxExeName)) {
+		t.Errorf("the sing-box that runs is %s, want the one beside go-sing.exe", program)
+	}
+
+	configPath := filepath.Join(s.admin.Run(), s.user, config.SingBoxConfigFile)
+	if written, err := os.ReadFile(configPath); err != nil || string(written) != string(s.handover.Config) {
+		t.Errorf("sing-box's config at %s holds %q (%v), want what the window sent", configPath, written, err)
+	}
+	// The config names the user's servers and their passwords.
+	for _, path := range []string{configPath, filepath.Dir(configPath), s.admin.Run()} {
+		if permissions := permissionsOf(t, path); strings.Contains(permissions, ";BU)") || strings.Contains(permissions, ";WD)") || strings.Contains(permissions, ";AU)") {
+			t.Errorf("users can read %s: %s", path, permissions)
+		}
+	}
+	logPath := filepath.Join(s.admin.Logs(), config.SingBoxLogFile)
+	eventually(t, "sing-box's lines should be in the log in ProgramData", func() bool {
+		logged, _ := os.ReadFile(logPath)
+		return strings.Contains(string(logged), "sing-box started")
+	})
+	found := permissionsOf(t, logPath)
+	if strings.Contains(found, ";BU)") || strings.Contains(found, ";WD)") || strings.Contains(found, ";AU)") {
+		t.Errorf("every user can read the log of this user's VPN: %s", found)
+	}
+	// Windows writes some users' names in short, so the permissions are compared with what they should be.
+	if err := layout.LetRead(logPath, s.user); err != nil {
+		t.Fatal(err)
+	}
+	if wanted := permissionsOf(t, logPath); found != wanted || strings.Count(wanted, "(A;") != 3 {
+		t.Errorf("the log has the permissions %s, want %s: for the administrators, the system and its user", found, wanted)
+	}
+
+	session.Stop()
+	await(t, session, MsgExited)
+	eventually(t, "sing-box should be gone", func() bool { return !alive(pid) })
+	if !s.noted(shutDownNote) {
+		t.Errorf("sing-box was ended without a chance to shut down, or its working folder is not the user's in ProgramData")
+	}
+	if _, err := os.Stat(filepath.Join(bait, config.SingBoxLogDir)); err == nil {
+		t.Errorf("an installed go-sing wrote a log beside its program")
+	}
+}
+
+func TestInstalledGoSingKeepsTheLogOfAnEarlierUserToThatUser(t *testing.T) {
+	s := newInstalledStage(t, act{Behaviour: "obedient"})
+	session := s.launch()
+	started(t, session)
+	awaitLine(t, session, "sing-box started")
+	session.Stop()
+	await(t, session, MsgExited)
+
+	logPath := filepath.Join(s.admin.Logs(), config.SingBoxLogFile)
+	first := permissionsOf(t, logPath)
+	// The next session is another user's, as on a PC that two people use.
+	other := "S-1-5-21-1111111111-2222222222-3333333333-1099"
+	s.handover = &Handover{User: other, Config: s.handover.Config}
+	session = s.launch()
+	pid := started(t, session)
+	awaitLine(t, session, "sing-box started")
+	if now := permissionsOf(t, logPath); !strings.Contains(now, ";;;"+other+")") {
+		t.Errorf("the log of the second session has the permissions %s, want its user to read it", now)
+	}
+	archives, _ := filepath.Glob(logPath + ".*")
+	if len(archives) != 1 {
+		t.Fatalf("the earlier logs are %q, want the first session's", archives)
+	}
+	if kept := permissionsOf(t, archives[0]); kept != first || strings.Contains(kept, other) {
+		t.Errorf("the first session's log has the permissions %s, want them as they were: %s", kept, first)
+	}
+	if _, err := os.Stat(filepath.Join(s.admin.Run(), other, config.SingBoxConfigFile)); err != nil {
+		t.Errorf("the second user's sing-box has no folder of its own: %v", err)
+	}
+	session.Stop()
+	await(t, session, MsgExited)
+	eventually(t, "sing-box should be gone", func() bool { return !alive(pid) })
+}
+
+func TestInstalledGoSingStartsNoSingBoxWithoutAConfigFromItsWindow(t *testing.T) {
+	cases := map[string]struct {
+		handover *Handover
+		want     string
+	}{
+		"nothing was sent":             {nil, "sent no config"},
+		"the user is everybody":        {&Handover{User: "WD", Config: []byte(`{"behaviour": "obedient"}`)}, "whose VPN"},
+		"the user is no user's name":   {&Handover{User: "somebody", Config: []byte(`{"behaviour": "obedient"}`)}, "whose VPN"},
+		"the user leads out of folder": {&Handover{User: `..\..\elsewhere`, Config: []byte(`{"behaviour": "obedient"}`)}, "whose VPN"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := newInstalledStage(t, act{Behaviour: "obedient"})
+			// A config beside the program, where the supervisor of a go-sing without an installer would find it.
+			beside := filepath.Join(s.appDir, config.GoSingDataDir)
+			if err := os.Mkdir(beside, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(beside, config.SingBoxConfigFile), s.handover.Config, 0644); err != nil {
+				t.Fatal(err)
+			}
+			s.handover = c.handover
+			session := s.launch()
+			if failure, _ := await(t, session, MsgError); !strings.Contains(failure.Text, c.want) {
+				t.Errorf("the failure is reported as %q, want it to say %q", failure.Text, c.want)
+			}
+			if entries, err := os.ReadDir(filepath.Join(s.appDir, standInProgramData)); err != nil || len(entries) > 1 {
+				t.Errorf("the supervisor left %v (%v) in ProgramData", entries, err)
+			}
+		})
 	}
 }

@@ -10,8 +10,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func launchSupervisor(ctx context.Context) (session, error) {
-	return supervisor.Launch(ctx)
+func launchSupervisor(ctx context.Context, handover *supervisor.Handover) (session, error) {
+	return supervisor.Launch(ctx, handover)
 }
 
 func isElevated() bool {

@@ -1,0 +1,7 @@
+go-sing's installer put this file here. It tells go-sing that it was installed.
+
+An installed go-sing runs the sing-box.exe in this folder, which only an administrator can change. It keeps your
+settings in %LOCALAPPDATA%\go-sing, and sing-box's log in %ProgramData%\go-sing\logs.
+
+Without this file, go-sing keeps everything in a folder named go-sing-data beside go-sing.exe, as go-sing 1.2 and
+earlier did.

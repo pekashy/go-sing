@@ -77,7 +77,7 @@ func TestStartAndStop(t *testing.T) {
 // exitReason is what the stand-in sing-box wrote down when it ended by its own
 // doing; one that was killed leaves nothing.
 func (s *scenario) exitReason(pid int) string {
-	reason, _ := os.ReadFile(filepath.Join(s.dataDir, "fakebox", strconv.Itoa(pid)+".exit"))
+	reason, _ := os.ReadFile(filepath.Join(s.singBoxDir(), "fakebox", strconv.Itoa(pid)+".exit"))
 	return string(reason)
 }
 
