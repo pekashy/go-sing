@@ -129,6 +129,12 @@ func newRig(t *testing.T) *rig {
 
 func newRigWith(t *testing.T, fetcher *config.Fetcher) *rig {
 	t.Helper()
+	// The tests of other packages, which can run at the same time, run sing-boxes from folders named go-sing-data,
+	// as an earlier go-sing leaves them: the look for those would report them in this test's log. The tests of that
+	// report give it sing-boxes of their own.
+	usual := goSingSingBoxes
+	goSingSingBoxes = func(string) []supervisor.Running { return nil }
+	t.Cleanup(func() { goSingSingBoxes = usual })
 	r := &rig{t: t, log: &recorder{}, session: newFakeSession(), arrive: make(chan struct{})}
 	close(r.arrive)
 	r.controller = NewController(r.log, fetcher)
