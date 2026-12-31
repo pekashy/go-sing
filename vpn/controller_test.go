@@ -123,7 +123,8 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	r := &rig{t: t, log: &recorder{}, session: newFakeSession(), arrive: make(chan struct{})}
 	close(r.arrive)
-	r.controller = NewController(r.log, config.NewFetcherIn(filepath.Join(t.TempDir(), config.GoSingDataDir)))
+	// Not go-sing's own folder name: the supervisor's tests, which can run at the same time, end every sing-box in a folder of that name.
+	r.controller = NewController(r.log, config.NewFetcherIn(filepath.Join(t.TempDir(), "data")))
 	t.Cleanup(func() {
 		// Nothing of this test may still be at work when its folder is removed.
 		r.controller.cancel()
@@ -380,6 +381,31 @@ func TestQuietSingBoxCountsAsRunningAfterAWhile(t *testing.T) {
 	})
 	if r.log.count("VPN connection established") != 0 {
 		t.Errorf("a connection is claimed although sing-box did not say that it started:\n%s", r.log.all())
+	}
+}
+
+func TestSingBoxThatIsStartedAgainIsStartingAgain(t *testing.T) {
+	defer func(grace time.Duration) { readyGrace = grace }(readyGrace)
+	readyGrace = 50 * time.Millisecond
+
+	r := newRig(t)
+	r.start()
+	r.session.send(supervisor.MsgStarted, "4242")
+	r.waitFor(Running)
+	// The send of the next message orders this write before the controller reads it.
+	readyGrace = time.Minute
+	r.session.send(supervisor.MsgLog, "FATAL[0015] start service: start inbound/tun[tun-in]: configure tun interface: Cannot create a file when that file already exists.")
+	r.session.send(supervisor.MsgLog, "[sing-box could not make its network device, which Windows may still be taking away from an earlier sing-box; it starts again in 2s]")
+	r.session.send(supervisor.MsgRestarting, "")
+	r.waitFor(Starting)
+	r.session.send(supervisor.MsgStarted, "4243")
+	r.session.send(supervisor.MsgLog, "INFO[0000] sing-box started (0.31s)")
+	r.waitFor(Running)
+	eventually(t, "the log should say that the connection is established", func() bool {
+		return r.log.count("VPN connection established") == 1
+	})
+	if said := r.log.all(); strings.Contains(said, "VPN connection lost") || strings.Contains(said, "Error starting VPN") {
+		t.Errorf("a sing-box that was started again was reported as a failure:\n%s", said)
 	}
 }
 

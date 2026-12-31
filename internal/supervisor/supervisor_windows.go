@@ -4,6 +4,7 @@ package supervisor
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"go-sing/config"
 	"net"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 // gracePeriod is how long sing-box gets to shut down by itself.
@@ -115,76 +118,126 @@ func supervise(app *link) int {
 	singBox := filepath.Join(dataDir, config.SingBoxExeName)
 	stop := app.stopRequested()
 
-	endStrays(singBox)
+	ended := endStrays(singBox)
 
-	logs, err := openLogFile(filepath.Join(dataDir, config.SingBoxLogDir, config.SingBoxLogFile))
+	logs, err := openLogFileWhenFree(filepath.Join(dataDir, config.SingBoxLogDir, config.SingBoxLogFile))
 	if err != nil {
 		app.send(MsgError, "cannot write sing-box's log file: "+err.Error())
 		return 1
 	}
 	defer logs.Close()
+	for _, stray := range ended {
+		text := fmt.Sprintf("[A sing-box that an earlier go-sing started was still running, and has been ended: %s (pid %d)]", stray.Path, stray.PID)
+		logs.WriteLine(text)
+		app.send(MsgLog, text)
+	}
+	logs.Flush()
 
 	select {
 	case <-stop:
 		return 0
 	default:
 	}
-	sing, err := startSingBox(singBox, filepath.Join(dataDir, config.SingBoxConfigFile), appDir)
-	if err != nil {
-		app.send(MsgError, err.Error())
-		return 1
-	}
-	app.send(MsgStarted, strconv.Itoa(sing.pid))
-	if sing.untied != nil {
-		note := fmt.Sprintf("[Windows did not tie sing-box to go-sing (%v): if go-sing is ended by force, sing-box may stay]", sing.untied)
-		logs.WriteLine(note)
-		app.send(MsgLog, note)
-	}
 
 	lines := newOutbox()
-	copied, forwarded := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(copied)
-		copyOutput(sing.output, logs, lines)
-	}()
+	forwarded := make(chan struct{})
 	go func() {
 		defer close(forwarded)
 		app.forward(lines)
 	}()
-
-	// A sing-box that is ended by force may leave its network settings behind, so the log says when that happened.
 	note := func(text string) {
 		logs.WriteLine(text)
 		lines.add(text)
 	}
-	select {
-	case <-sing.exited:
-	case <-stop:
-		if err := sing.interrupt(); err != nil {
-			select {
-			// A sing-box that is ending by itself just now cannot be asked either.
-			case <-sing.exited:
-			case <-time.After(time.Second):
-				note(fmt.Sprintf("[sing-box could not be asked to shut down (%v) and was ended]", err))
-				sing.kill()
-			}
-		}
-		select {
-		case <-sing.exited:
-		case <-time.After(gracePeriod):
-			note(fmt.Sprintf("[sing-box did not shut down within %v and was ended]", gracePeriod))
-			sing.kill()
-			<-sing.exited
-		}
+	finish := func(kind, payload string) {
+		// From here on nothing may wait for a go-sing that is no longer reading.
+		app.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		lines.close()
+		waitBriefly(forwarded)
+		app.send(kind, payload)
 	}
 
-	// From here on nothing may wait for a go-sing that is no longer reading.
-	app.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
-	waitBriefly(copied)
-	lines.close()
-	waitBriefly(forwarded)
-	app.send(MsgExited, strconv.Itoa(sing.code))
-	return 0
+	configPath := filepath.Join(dataDir, config.SingBoxConfigFile)
+	pacing := restarts{began: time.Now()}
+	for {
+		startedAt := time.Now()
+		sing, err := startSingBox(singBox, configPath, appDir)
+		if err != nil {
+			finish(MsgError, err.Error())
+			return 1
+		}
+		app.send(MsgStarted, strconv.Itoa(sing.pid))
+		if sing.untied != nil {
+			note(fmt.Sprintf("[Windows did not tie sing-box to go-sing (%v): if go-sing is ended by force, sing-box may stay]", sing.untied))
+		}
+		said := &sayings{}
+		copied := make(chan struct{})
+		go func() {
+			defer close(copied)
+			copyOutput(sing.output, logs, lines, said.hear)
+		}()
+
+		stopped := awaitEnd(sing, stop, note)
+		waitBriefly(copied)
+		if stopped || !said.refusedBeforeUp() {
+			finish(MsgExited, strconv.Itoa(sing.code))
+			return 0
+		}
+		pause, again := pacing.next(time.Now(), time.Since(startedAt))
+		if !again {
+			finish(MsgExited, strconv.Itoa(sing.code))
+			return 0
+		}
+		note(fmt.Sprintf("[sing-box could not make its network device, which Windows may still be taking away from an earlier sing-box; it starts again in %v]", pause))
+		logs.Flush()
+		app.send(MsgRestarting, "")
+		if !rest(stop, pause) {
+			finish(MsgExited, strconv.Itoa(sing.code))
+			return 0
+		}
+	}
+}
+
+// awaitEnd waits until sing-box ends, by itself or at go-sing's request, and tells whether go-sing asked. A sing-box
+// that is ended by force may leave its network settings behind, so the log says when that happened.
+func awaitEnd(sing *child, stop <-chan struct{}, note func(string)) bool {
+	select {
+	case <-sing.exited:
+		return false
+	case <-stop:
+	}
+	if err := sing.interrupt(); err != nil {
+		select {
+		// A sing-box that is ending by itself just now cannot be asked either.
+		case <-sing.exited:
+		case <-time.After(time.Second):
+			note(fmt.Sprintf("[sing-box could not be asked to shut down (%v) and was ended]", err))
+			sing.kill()
+		}
+	}
+	select {
+	case <-sing.exited:
+	case <-time.After(gracePeriod):
+		note(fmt.Sprintf("[sing-box did not shut down within %v and was ended]", gracePeriod))
+		sing.kill()
+		<-sing.exited
+	}
+	return true
+}
+
+// logFileWait covers the cmd.exe in which go-sing 1.1 started sing-box, which holds the log file until it notices
+// that its sing-box has ended.
+var logFileWait = 5 * time.Second
+
+func openLogFileWhenFree(path string) (*logFile, error) {
+	deadline := time.Now().Add(logFileWait)
+	for {
+		logs, err := openLogFile(path)
+		if err == nil || !errors.Is(err, windows.ERROR_SHARING_VIOLATION) || time.Now().After(deadline) {
+			return logs, err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func waitBriefly(done <-chan struct{}) {
@@ -194,7 +247,7 @@ func waitBriefly(done <-chan struct{}) {
 	}
 }
 
-func copyOutput(output *os.File, logs *logFile, lines *outbox) {
+func copyOutput(output *os.File, logs *logFile, lines *outbox, hear func(string)) {
 	defer output.Close()
 	defer logs.Flush()
 	reader := bufio.NewReaderSize(output, 64<<10)
@@ -204,6 +257,7 @@ func copyOutput(output *os.File, logs *logFile, lines *outbox) {
 		if line := CleanLine(strings.TrimRight(string(chunk), "\r\n")); line != "" {
 			logs.WriteLine(line)
 			lines.add(line)
+			hear(line)
 		}
 		if err != nil && err != bufio.ErrBufferFull {
 			return

@@ -42,12 +42,12 @@ type Status struct {
 	SingBox Availability
 }
 
-const startedLine = "sing-box started"
-
 var (
 	// readyGrace is how long sing-box may run without saying that it started
 	// before go-sing stops waiting for that line; a quiet log level hides it.
-	readyGrace = 15 * time.Second
+	// It outlasts the 15 seconds after which sing-box gives up on a network
+	// device that Windows refuses, which the supervisor then starts again.
+	readyGrace = 20 * time.Second
 	// shutdownGrace covers the supervisor's own patience with sing-box and a margin.
 	shutdownGrace = 12 * time.Second
 )
@@ -250,9 +250,12 @@ func (c *Controller) superviseSession(launching context.Context) (outcomeForUser
 			switch event.Kind {
 			case supervisor.MsgStarted:
 				notReady = time.After(readyGrace)
+			case supervisor.MsgRestarting:
+				notReady = nil
+				c.becomeStarting()
 			case supervisor.MsgLog:
 				c.logger.SingBoxLog(event.Text)
-				if strings.Contains(event.Text, startedLine) && c.becomeRunning() {
+				if strings.Contains(event.Text, supervisor.StartedLine) && c.becomeRunning() {
 					notReady = nil
 					c.logger.Log("VPN connection established")
 				}
@@ -269,6 +272,18 @@ func (c *Controller) superviseSession(launching context.Context) (outcomeForUser
 				c.logger.Log("sing-box is running, but it has not said that it started; its messages above may tell why")
 			}
 		}
+	}
+}
+
+func (c *Controller) becomeStarting() {
+	c.mutex.Lock()
+	running := c.state == Running
+	if running {
+		c.state = Starting
+	}
+	c.mutex.Unlock()
+	if running {
+		c.onChange()
 	}
 }
 

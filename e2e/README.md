@@ -107,9 +107,9 @@ What the two scripts set up:
 ## How a run works
 
 1. `run.sh` cross-compiles `go-sing.exe`, the stand-in sing-box (`fakebox`) and
-   the test program, and downloads two things go-sing needs in the VM: the real
-   sing-box, and Mesa's software OpenGL, because the VM has no graphics card for
-   go-sing's window.
+   the test program, and downloads what else the VM needs: the real sing-box;
+   Mesa's software OpenGL, because the VM has no graphics card for go-sing's
+   window; and go-sing 1.1 as released, for the upgrade tests.
 2. It copies them to `C:\e2e\bin` and starts the test program as a scheduled task
    of the logged-on user. A program started over SSH runs in a session without a
    desktop, where go-sing's window cannot exist. Over one SSH connection
@@ -148,12 +148,12 @@ the endpoint stands for something a user can do.
   request to shut down. When it is asked to shut down it also records that, which
   is how a test tells an orderly end from a kill. The tests about starting,
   stopping, closing and updating use it.
-- The real sing-box runs in `tunnel_test.go`, with a config shaped like the one
-  users get: a TUN device that takes over the routing table and the DNS. Its way
-  out is a SOCKS server inside the test program, behind which a web site and a
-  DNS server live at addresses reserved for documentation. A request can reach
-  them only by travelling through sing-box, which is how the tests know that the
-  VPN carries traffic.
+- The real sing-box runs in `tunnel_test.go` and `upgrade_test.go`, with a
+  config shaped like the one users get: a TUN device that takes over the routing
+  table and the DNS. Its way out is a SOCKS server inside the test program,
+  behind which a web site and a DNS server live at addresses reserved for
+  documentation. A request can reach them only by travelling through sing-box,
+  which is how the tests know that the VPN carries traffic.
 
   Each of these requests has a connection of its own, and the test program
   closes it before the web site does (`fetchFrom`). The order matters.
@@ -174,10 +174,35 @@ the endpoint stands for something a user can do.
   sing-box does not wait for Windows to finish the network device that it has
   just made. On Windows 11 in GitHub Actions it once set the device up too early
   and ended with `configure tun interface: Element not found`; go-sing showed
-  the error and was ready for another Start. So the tunnel tests start the VPN
-  with `tunnelScenario.start`, which presses Start up to twice more when
-  sing-box ended with that message and go-sing reported it, and notes each
-  such try.
+  the error and was ready for another Start. go-sing now starts sing-box again
+  by itself when it ends that way before it is up, but the tunnel tests still
+  start the VPN with `tunnelScenario.start`, which presses Start up to twice
+  more when sing-box ended with that message and go-sing reported it, and notes
+  each such try.
+
+### go-sing 1.1
+
+`upgrade_test.go` puts the go-sing under test in the place of go-sing 1.1, as a
+user who downloads the new version does. It runs the released `go-sing.exe` of
+1.1 with the address of the test's server written over its built-in delivery URL;
+the two are of the same length, so nothing else in the program changes. 1.1
+downloads sing-box and saves the subscription's config by itself. For its Start
+and Stop buttons the test does what they do: an elevated `cmd.exe` that runs
+sing-box and writes its output into `logs\sing-box.log`, and an elevated
+`taskkill /F`. So a user can come to the new go-sing with a sing-box that 1.1
+ended by force a moment ago, or with one that still runs from go-sing's folder,
+because 1.1's Quit in the tray menu leaves it running. The test also starts the
+new go-sing from a folder of its own while 1.1's sing-box still runs from the
+old one, and as `go-sing (1).exe`, the name a browser gives a second download,
+next to a 1.1 that still runs: there the new go-sing must refuse to run, in a
+box of its own, which the test finds and closes.
+
+On Windows 10, for a while after a sing-box was ended by force, Windows refuses
+the next sing-box its network device, although the old one is no longer among
+the network adapters: sing-box waits 15 seconds and ends with `configure tun
+interface: Cannot create a file when that file already exists`. go-sing then
+starts sing-box again, and the test notes how often that happened before
+traffic flowed. Windows 11 has not refused a device in these tests.
 
 ## Options
 

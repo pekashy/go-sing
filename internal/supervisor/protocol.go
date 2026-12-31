@@ -17,7 +17,9 @@ const (
 	MsgLog     = "log"     // one line of sing-box's output
 	MsgExited  = "exited"  // sing-box's exit code
 	MsgError   = "error"   // why sing-box could not be started
-	MsgStop    = "stop"    // go-sing to supervisor
+	// MsgRestarting says that sing-box ended before it was up and is started again after a pause.
+	MsgRestarting = "restarting"
+	MsgStop       = "stop" // go-sing to supervisor
 
 	// EventLost ends a session whose supervisor went away without saying how sing-box ended.
 	EventLost = "lost"

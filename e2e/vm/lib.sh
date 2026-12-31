@@ -63,7 +63,8 @@ sha_check() { # sha_check <1|256> <expected> <file>
     else
         actual="$("sha${1}sum" "$3" | cut -d' ' -f1)"
     fi
-    [ "$actual" = "$2" ] || die "checksum mismatch for $3: got $actual, want $2"
+    # A file that is kept would be taken as downloaded and fail every later run.
+    [ "$actual" = "$2" ] || { rm -f "$3"; die "checksum mismatch for $3: got $actual, want $2; the file is deleted"; }
 }
 
 default_target() {
