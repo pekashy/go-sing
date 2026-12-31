@@ -203,10 +203,7 @@ func TestUninstallerRefusesWhileGoSingCannotBeStopped(t *testing.T) {
 	thaw()
 	app.waitExit(15 * time.Second)
 	i.uninstall()
-	s.eventually("the uninstaller should remove what the installer put into Program Files", 15*time.Second, func() (bool, string) {
-		found := strings.Join(entries(t, i.programs), " ")
-		return found == "libgallium_wgl.dll opengl32.dll", "the folder holds " + found
-	})
+	i.waitHolds("libgallium_wgl.dll opengl32.dll")
 	for _, path := range []string{i.shared, i.startMenu, i.desktop, filepath.Join(i.settings, "app_config.json")} {
 		if _, err := os.Lstat(path); err == nil {
 			t.Errorf("%s is still there after go-sing was uninstalled", path)
@@ -427,10 +424,7 @@ func TestUninstallerDoesWithoutGoSingExe(t *testing.T) {
 
 	i.uninstall()
 	i.waitSaid("go-sing.exe could not be started", "go-sing.exe was missing, so what go-sing made while it ran could not be removed", i.shared, i.settings)
-	s.eventually("the uninstaller should remove what the installer put into Program Files", 15*time.Second, func() (bool, string) {
-		found := strings.Join(entries(t, i.programs), " ")
-		return found == "libgallium_wgl.dll opengl32.dll", "the folder holds " + found
-	})
+	i.waitHolds("libgallium_wgl.dll opengl32.dll")
 	for _, shortcut := range []string{i.startMenu, i.desktop} {
 		if _, err := os.Lstat(shortcut); err == nil {
 			t.Errorf("the shortcut %s is still there", shortcut)

@@ -119,10 +119,7 @@ func TestInstallerWizardInstallsAndStartsGoSing(t *testing.T) {
 		t.Errorf("go-sing still runs after it was uninstalled")
 	}
 	s.waitNoSingBox("the uninstaller should stop sing-box")
-	s.eventually("the uninstaller should remove what the installer put into Program Files", 15*time.Second, func() (bool, string) {
-		found := strings.Join(entries(t, i.programs), " ")
-		return found == `fakebox\ libgallium_wgl.dll opengl32.dll`, "the folder holds " + found
-	})
+	i.waitHolds(`fakebox\ libgallium_wgl.dll opengl32.dll`)
 	for _, path := range []string{i.shared, i.startMenu, i.desktop, filepath.Join(i.settings, "app_config.json")} {
 		if _, err := os.Lstat(path); err == nil {
 			t.Errorf("%s is still there after go-sing was uninstalled", path)

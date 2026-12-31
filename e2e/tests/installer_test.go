@@ -334,9 +334,17 @@ func (i *installation) reportFailure() {
 // entries lists what a folder holds, folders with a backslash at the end.
 func entries(t *testing.T, dir string) []string {
 	t.Helper()
-	found, err := os.ReadDir(dir)
+	names, err := listEntries(dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	return names
+}
+
+func listEntries(dir string) ([]string, error) {
+	found, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
 	}
 	var names []string
 	for _, entry := range found {
@@ -347,7 +355,20 @@ func entries(t *testing.T, dir string) []string {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	return names
+	return names, nil
+}
+
+// waitHolds waits for the uninstaller to leave in go-sing's folder in Program Files only what it did not install. It
+// does its work in a copy of itself, which may have the folder open as the test looks into it, as may a virus scanner.
+func (i *installation) waitHolds(want string) {
+	i.t.Helper()
+	i.eventually("the uninstaller should remove what the installer put into Program Files", 15*time.Second, func() (bool, string) {
+		found, err := listEntries(i.programs)
+		if err != nil {
+			return false, err.Error()
+		}
+		return strings.Join(found, " ") == want, "the folder holds " + strings.Join(found, " ")
+	})
 }
 
 // assertRefused is for what a program without administrator rights must not be able to do.
@@ -961,10 +982,7 @@ func TestUninstallerRemovesGoSing(t *testing.T) {
 	}
 	s.assertNoGoSingLeft()
 	// The uninstaller leaves what it did not install: the two libraries of these tests, and the stand-in's records.
-	s.eventually("the uninstaller should remove what the installer put into Program Files", 15*time.Second, func() (bool, string) {
-		found := strings.Join(entries(t, i.programs), " ")
-		return found == `fakebox\ libgallium_wgl.dll opengl32.dll`, "the folder holds " + found
-	})
+	i.waitHolds(`fakebox\ libgallium_wgl.dll opengl32.dll`)
 	if _, err := os.Lstat(i.shared); err == nil {
 		t.Errorf("%s is still there: %v", i.shared, entries(t, i.shared))
 	}
